@@ -86,7 +86,7 @@ impl SoundEngine {
     pub fn set_data(&mut self, data: SoundData) {
         if let Some(preview) = &mut self.preview {
             if let Some(song) = data.songs.get(preview.song as usize) {
-                preview.speed_hz = song.preview_speed.max(1);
+                preview.speed_hz = song.speed.max(1);
             }
         }
         self.data = data;
@@ -122,7 +122,7 @@ impl SoundEngine {
             .data
             .songs
             .get(song as usize)
-            .map(|song| song.preview_speed.max(1))
+            .map(|song| song.speed.max(1))
             .unwrap_or(60);
         self.preview = Some(PreviewState {
             song,

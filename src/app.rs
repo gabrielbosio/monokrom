@@ -6,7 +6,7 @@ use crate::audio::output::AudioOutput;
 use crate::compiler;
 use crate::config::{
     APU_MASTER_VOLUME, APU_PANNING, COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE,
-    CURSOR_BLINK_RATE, DEFAULT_PREVIEW_SPEED, EDITOR_TILES_X, EDITOR_TILES_Y, MAP_REGION_START,
+    CURSOR_BLINK_RATE, DEFAULT_SFX_SPEED, EDITOR_TILES_X, EDITOR_TILES_Y, MAP_REGION_START,
     MAX_SONG_COUNT, SCREEN_HEIGHT, SCREEN_TILES_X, SCREEN_TILES_Y, SCREEN_WIDTH, SCROLLBAR_WIDTH,
     SFX_REGION_SIZE, SFX_REGION_START, SPRITE_REGION_START, TILE_HEIGHT, TILE_WIDTH, WAVE_RAM_SIZE,
     WAVE_RAM_START, WAVE_TABLE_REGION_SIZE, WAVE_TABLE_REGION_START,
@@ -213,6 +213,7 @@ impl App {
                     [WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE],
             );
             data.set_sfx_bytes(&vm.memory[SFX_REGION_START..SFX_REGION_START + SFX_REGION_SIZE]);
+            data.set_ui_bytes(vm.sfx_speeds());
             vm.memory[APU_MASTER_VOLUME] = 0xFF;
             vm.memory[APU_PANNING] = 0xFF;
             vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
@@ -852,6 +853,7 @@ impl App {
                         let sfx_len = sfx.len().min(SFX_REGION_SIZE);
                         vm.memory[SFX_REGION_START..SFX_REGION_START + sfx_len]
                             .copy_from_slice(&sfx[..sfx_len]);
+                        vm.set_sfx_speeds(&self.sound_data.to_ui_bytes());
                         vm.memory[APU_MASTER_VOLUME] = 0xFF;
                         vm.memory[APU_PANNING] = 0xFF;
                         vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
@@ -902,6 +904,7 @@ impl App {
         payload.extend(&self.map_editor.data);
         payload.extend(&self.sound_data.to_wave_bytes());
         payload.extend(&self.sound_data.to_sfx_bytes());
+        payload.extend(&self.sound_data.to_ui_bytes());
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.export_native(name, &payload);
@@ -2395,7 +2398,7 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
     let mut map = [0u8; 4096];
     let mut waves = [0u8; WAVE_TABLE_REGION_SIZE];
     let mut sfx = Vec::new();
-    let mut ui = [DEFAULT_PREVIEW_SPEED; MAX_SONG_COUNT];
+    let mut ui = [DEFAULT_SFX_SPEED; MAX_SONG_COUNT];
 
     for (index, (marker, pos)) in sections.iter().enumerate() {
         let start = pos + marker.len();
@@ -2504,6 +2507,7 @@ fn sample_buttons() -> u8 {
 mod tests {
     use super::*;
     use crate::audio::format::Event;
+    use crate::audio::notes::NOTE_OFF;
 
     #[test]
     fn bricks_sections_parse() {
@@ -2520,10 +2524,14 @@ mod tests {
             sfx.len(),
             crate::config::SONG_LENGTH_TABLE_SIZE + data.used_frames() * crate::config::FRAME_SIZE
         );
-        assert_eq!(data.songs[0].length(), 15);
-        assert_eq!(data.songs[1].length(), 5);
-        assert_eq!(data.songs[4].length(), 16);
-        assert_eq!(data.songs[5].length(), 15);
+        assert_eq!(data.songs[0].length(), 16);
+        assert_eq!(data.songs[1].length(), 6);
+        assert_eq!(data.songs[4].length(), 17);
+        assert_eq!(data.songs[5].length(), 16);
+        for song in &data.songs[..6] {
+            let last = song.frames.last().unwrap();
+            assert_eq!(last[0].param, NOTE_OFF);
+        }
         assert!(data.waves[0].iter().any(|&byte| byte != 0));
     }
 
@@ -2534,7 +2542,7 @@ mod tests {
         data.songs[2].frames.push([Event::default(); 4]);
         data.songs[2].frames[0][0].param = 34;
         data.songs[2].frames[0][0].volume_timbre = 0xF2;
-        data.songs[5].preview_speed = 120;
+        data.songs[5].speed = 120;
         let mut content = String::from("fn main()\nend");
         data.append_to_source(&mut content);
         let (source, _, _, waves, sfx, ui) = split_data_sections(&content);
@@ -2545,7 +2553,7 @@ mod tests {
         decoded.set_ui_bytes(&ui);
         assert_eq!(decoded.waves[3][0], 0xAB);
         assert_eq!(decoded.songs[2].frames[0][0], data.songs[2].frames[0][0]);
-        assert_eq!(decoded.songs[5].preview_speed, 120);
+        assert_eq!(decoded.songs[5].speed, 120);
     }
 
     #[test]

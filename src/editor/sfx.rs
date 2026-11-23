@@ -225,12 +225,12 @@ impl SfxEditor {
             }
             HeaderField::Speed => {
                 let song = &mut data.songs[self.song as usize];
-                let next = (song.preview_speed as i32 + sign * step).clamp(1, 255) as u8;
-                if next == song.preview_speed {
+                let next = (song.speed as i32 + sign * step).clamp(1, 255) as u8;
+                if next == song.speed {
                     return SfxEditorOutput::none();
                 }
                 self.push_undo(data);
-                data.songs[self.song as usize].preview_speed = next;
+                data.songs[self.song as usize].speed = next;
                 SfxEditorOutput::modified()
             }
             HeaderField::Len => {
@@ -668,7 +668,7 @@ impl SfxEditor {
         let song = &data.songs[self.song as usize];
         let free = data.unused_frames().min(999);
         let sfx = format!("SFX {:03}", self.song);
-        let spd = format!("SPD {:03}", song.preview_speed);
+        let spd = format!("SPD {:03}", song.speed);
         let len = format!("LEN {:03}", song.frames.len());
         let frm = format!("FRM {:03}", self.frame);
         let fre = format!("FREE {:03}", free);

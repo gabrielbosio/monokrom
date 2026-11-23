@@ -1,6 +1,6 @@
 use crate::config::{
-    DEFAULT_PREVIEW_SPEED, EVENT_SIZE, FRAME_SIZE, MAX_SONG_COUNT, MAX_TOTAL_FRAMES,
-    MUSIC_CHANNELS, SONG_LENGTH_TABLE_SIZE, UI_SECTION_SIZE, WAVE_TABLE_COUNT, WAVE_TABLE_SIZE,
+    DEFAULT_SFX_SPEED, EVENT_SIZE, FRAME_SIZE, MAX_SONG_COUNT, MAX_TOTAL_FRAMES, MUSIC_CHANNELS,
+    SONG_LENGTH_TABLE_SIZE, UI_SECTION_SIZE, WAVE_TABLE_COUNT, WAVE_TABLE_SIZE,
 };
 
 pub type Wave = [u8; WAVE_TABLE_SIZE];
@@ -52,14 +52,14 @@ impl Event {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Song {
     pub frames: Vec<[Event; MUSIC_CHANNELS]>,
-    pub preview_speed: u8,
+    pub speed: u8,
 }
 
 impl Song {
     pub fn new() -> Self {
         Self {
             frames: Vec::new(),
-            preview_speed: DEFAULT_PREVIEW_SPEED,
+            speed: DEFAULT_SFX_SPEED,
         }
     }
 
@@ -162,21 +162,17 @@ impl SoundData {
     }
 
     pub fn to_ui_bytes(&self) -> Vec<u8> {
-        let mut bytes = vec![DEFAULT_PREVIEW_SPEED; UI_SECTION_SIZE];
+        let mut bytes = vec![DEFAULT_SFX_SPEED; UI_SECTION_SIZE];
         for (index, song) in self.songs.iter().take(UI_SECTION_SIZE).enumerate() {
-            bytes[index] = song.preview_speed.max(1);
+            bytes[index] = song.speed.max(1);
         }
         bytes
     }
 
     pub fn set_ui_bytes(&mut self, bytes: &[u8]) {
         for (index, song) in self.songs.iter_mut().take(UI_SECTION_SIZE).enumerate() {
-            let speed = bytes.get(index).copied().unwrap_or(DEFAULT_PREVIEW_SPEED);
-            song.preview_speed = if speed == 0 {
-                DEFAULT_PREVIEW_SPEED
-            } else {
-                speed
-            };
+            let speed = bytes.get(index).copied().unwrap_or(DEFAULT_SFX_SPEED);
+            song.speed = if speed == 0 { DEFAULT_SFX_SPEED } else { speed };
         }
     }
 
@@ -186,7 +182,7 @@ impl SoundData {
         if self
             .songs
             .iter()
-            .any(|song| song.preview_speed != DEFAULT_PREVIEW_SPEED)
+            .any(|song| song.speed != DEFAULT_SFX_SPEED)
         {
             append_hex_section(content, "__ui__", &self.to_ui_bytes());
         }
@@ -285,13 +281,13 @@ mod tests {
     fn wave_and_ui_roundtrip() {
         let mut data = SoundData::default();
         data.waves[3][0] = 0xAB;
-        data.songs[5].preview_speed = 120;
+        data.songs[5].speed = 120;
         let mut decoded = SoundData::default();
         decoded.set_wave_bytes(&data.to_wave_bytes());
         decoded.set_ui_bytes(&data.to_ui_bytes());
         assert_eq!(decoded.waves[3][0], 0xAB);
-        assert_eq!(decoded.songs[5].preview_speed, 120);
-        assert_eq!(decoded.songs[0].preview_speed, DEFAULT_PREVIEW_SPEED);
+        assert_eq!(decoded.songs[5].speed, 120);
+        assert_eq!(decoded.songs[0].speed, DEFAULT_SFX_SPEED);
     }
 
     #[test]

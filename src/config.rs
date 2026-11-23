@@ -72,7 +72,7 @@ pub const SFX_REGION_START: usize = SONG_LENGTH_TABLE_START;
 pub const SFX_REGION_SIZE: usize = SONG_LENGTH_TABLE_SIZE + FRAME_POOL_SIZE; // 12000
 pub const UI_SECTION_SIZE: usize = MAX_SONG_COUNT; // 256
 
-pub const DEFAULT_PREVIEW_SPEED: u8 = 60;
+pub const DEFAULT_SFX_SPEED: u8 = 60;
 
 const _: () = assert!(FRAME_POOL_SIZE == 11744);
 const _: () = assert!(MAX_TOTAL_FRAMES * FRAME_SIZE <= FRAME_POOL_SIZE);

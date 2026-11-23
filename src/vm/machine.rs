@@ -1,7 +1,7 @@
 use crate::compiler::bytecode::*;
 use crate::config::{
-    MAP_HEIGHT, MAP_REGION_START, MAP_WIDTH, MAX_SONG_COUNT, SPRITE_COUNT, SPRITE_REGION_START,
-    SPRITE_SIZE,
+    DEFAULT_SFX_SPEED, MAP_HEIGHT, MAP_REGION_START, MAP_WIDTH, MAX_SONG_COUNT, SFX_REGION_START,
+    SPRITE_COUNT, SPRITE_REGION_START, SPRITE_SIZE,
 };
 use crate::render::font::FONT_DATA;
 
@@ -64,6 +64,14 @@ struct FuncEntry {
     frame_bytes: u16,
 }
 
+#[derive(Clone, Copy)]
+struct SfxPlayback {
+    frame: usize,
+    phase: f64,
+    last_time: f64,
+    finished: bool,
+}
+
 pub struct Vm {
     code: Vec<u8>,
     pc: usize,
@@ -81,6 +89,8 @@ pub struct Vm {
     pub halted: bool,
     pub trace_output: Vec<String>,
     pub sfx_queue: Vec<(i16, i16)>,
+    sfx_playbacks: [Option<SfxPlayback>; MAX_SONG_COUNT],
+    sfx_speeds: [u8; MAX_SONG_COUNT],
     start_time: f64,
     pub current_time: f64,
     rng_state: u32,
@@ -131,6 +141,8 @@ impl Vm {
             halted: false,
             trace_output: Vec::new(),
             sfx_queue: Vec::new(),
+            sfx_playbacks: [None; MAX_SONG_COUNT],
+            sfx_speeds: [DEFAULT_SFX_SPEED; MAX_SONG_COUNT],
             start_time: time,
             current_time: time,
             rng_state: (time * 1_000_000.0) as u32 | 1,
@@ -146,6 +158,77 @@ impl Vm {
         vm.memory[frame_base..end].fill(0);
 
         Ok(vm)
+    }
+
+    pub fn set_sfx_speeds(&mut self, speeds: &[u8]) {
+        for (index, speed) in speeds.iter().take(MAX_SONG_COUNT).enumerate() {
+            self.sfx_speeds[index] = if *speed == 0 {
+                DEFAULT_SFX_SPEED
+            } else {
+                *speed
+            };
+        }
+    }
+
+    pub fn sfx_speeds(&self) -> &[u8; MAX_SONG_COUNT] {
+        &self.sfx_speeds
+    }
+
+    fn sfx_play(&mut self, n: i16, frame: i16) {
+        if n < 0 {
+            self.sfx_playbacks.fill(None);
+            self.sfx_queue.push((-1, 0));
+            return;
+        }
+        let index = n as usize;
+        if index >= MAX_SONG_COUNT {
+            return;
+        }
+        let length = self.memory[SFX_REGION_START + index] as usize;
+        if length == 0 {
+            return;
+        }
+        if frame >= 0 {
+            let frame = frame as usize % length;
+            self.sfx_playbacks[index] = Some(SfxPlayback {
+                frame,
+                phase: 0.0,
+                last_time: self.current_time,
+                finished: false,
+            });
+            self.sfx_queue.push((n, frame as i16));
+            return;
+        }
+
+        let Some(mut playback) = self.sfx_playbacks[index] else {
+            self.sfx_playbacks[index] = Some(SfxPlayback {
+                frame: 0,
+                phase: 0.0,
+                last_time: self.current_time,
+                finished: false,
+            });
+            self.sfx_queue.push((n, 0));
+            return;
+        };
+        if playback.finished {
+            return;
+        }
+
+        let elapsed = (self.current_time - playback.last_time).max(0.0);
+        playback.last_time = self.current_time;
+        playback.phase += elapsed * self.sfx_speeds[index].max(1) as f64;
+        while playback.phase >= 1.0 {
+            playback.phase -= 1.0;
+            let next = playback.frame + 1;
+            if next >= length {
+                playback.finished = true;
+                playback.phase = 0.0;
+                break;
+            }
+            playback.frame = next;
+            self.sfx_queue.push((n, next as i16));
+        }
+        self.sfx_playbacks[index] = Some(playback);
     }
 
     fn push(&mut self, v: i16) -> Result<(), VmError> {
@@ -498,9 +581,7 @@ impl Vm {
             OP_SFX => {
                 let frame = self.pop()?;
                 let n = self.pop()?;
-                if n < 0 || (n as usize) < MAX_SONG_COUNT {
-                    self.sfx_queue.push((n, frame));
-                }
+                self.sfx_play(n, frame);
             }
             OP_PEEK => {
                 let addr = self.pop()? as u16 as usize;
@@ -838,6 +919,15 @@ mod tests {
     fn local(vm: &Vm, slot: u16) -> i16 {
         let addr = vm.frame_base + slot as usize * 2;
         i16::from_le_bytes([vm.memory[addr], vm.memory[addr + 1]])
+    }
+
+    fn vm_with_sfx(lengths: &[u8]) -> Vm {
+        let bc = make_bc(vec![OP_HALT], 0);
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        for (index, length) in lengths.iter().enumerate() {
+            vm.memory[SFX_REGION_START + index] = *length;
+        }
+        vm
     }
 
     #[test]
@@ -1450,7 +1540,7 @@ end";
     }
 
     #[test]
-    fn sfx_queues_song_and_frame_pairs() {
+    fn sfx_queues_explicit_frames_and_stop() {
         let bc = make_bc(
             vec![
                 OP_PUSH_I8, 0, OP_PUSH_I8, 7, OP_SFX, OP_PUSH_I8, -1i8 as u8, OP_PUSH_I8, 0,
@@ -1459,8 +1549,161 @@ end";
             0,
         );
         let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.memory[SFX_REGION_START] = 8;
         vm.run_until_flip().unwrap();
         assert_eq!(vm.sfx_queue, vec![(0, 7), (-1, 0)]);
+    }
+
+    #[test]
+    fn sfx_auto_advances_using_elapsed_time() {
+        let mut vm = vm_with_sfx(&[4]);
+        vm.set_sfx_speeds(&[2]);
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0)]);
+
+        vm.current_time = 0.5;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1)]);
+
+        vm.current_time = 1.0;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1), (0, 2)]);
+    }
+
+    #[test]
+    fn sfx_auto_holds_frames_at_low_speed() {
+        let mut vm = vm_with_sfx(&[4]);
+        vm.set_sfx_speeds(&[1]);
+        vm.sfx_play(0, -1);
+
+        vm.current_time = 0.5;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0)]);
+
+        vm.current_time = 1.0;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1)]);
+
+        vm.current_time = 1.5;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1)]);
+
+        vm.current_time = 2.0;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1), (0, 2)]);
+    }
+
+    #[test]
+    fn sfx_auto_queues_multiple_frames_at_high_speed() {
+        let mut vm = vm_with_sfx(&[4]);
+        vm.set_sfx_speeds(&[4]);
+        vm.sfx_play(0, -1);
+        vm.current_time = 0.5;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1), (0, 2)]);
+    }
+
+    #[test]
+    fn sfx_auto_does_not_duplicate_frames_without_time() {
+        let mut vm = vm_with_sfx(&[4]);
+        vm.sfx_play(0, -1);
+        vm.sfx_play(0, -1);
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0)]);
+    }
+
+    #[test]
+    fn sfx_auto_finishes_without_stopping_other_channels() {
+        let mut vm = vm_with_sfx(&[2]);
+        vm.set_sfx_speeds(&[2]);
+        vm.sfx_play(0, -1);
+        vm.current_time = 0.5;
+        vm.sfx_play(0, -1);
+        vm.current_time = 1.0;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1)]);
+
+        vm.current_time = 1.5;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1)]);
+    }
+
+    #[test]
+    fn sfx_explicit_frame_restarts_finished_playback() {
+        let mut vm = vm_with_sfx(&[2]);
+        vm.set_sfx_speeds(&[2]);
+        vm.sfx_play(0, -1);
+        vm.current_time = 1.0;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1)]);
+
+        vm.sfx_queue.clear();
+        vm.sfx_play(0, 0);
+        assert_eq!(vm.sfx_queue, vec![(0, 0)]);
+
+        vm.current_time = 1.5;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1)]);
+    }
+
+    #[test]
+    fn sfx_ids_advance_independently() {
+        let mut vm = vm_with_sfx(&[3, 3]);
+        vm.set_sfx_speeds(&[2, 2]);
+        vm.sfx_play(0, -1);
+        vm.sfx_play(1, -1);
+        vm.current_time = 0.5;
+        vm.sfx_play(0, -1);
+        vm.sfx_play(1, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (1, 0), (0, 1), (1, 1)]);
+    }
+
+    #[test]
+    fn sfx_explicit_frame_resets_only_that_id() {
+        let mut vm = vm_with_sfx(&[4, 4]);
+        vm.set_sfx_speeds(&[2, 2]);
+        vm.sfx_play(0, -1);
+        vm.sfx_play(1, -1);
+        vm.current_time = 0.5;
+        vm.sfx_play(0, -1);
+        vm.sfx_play(1, -1);
+        vm.sfx_queue.clear();
+
+        vm.sfx_play(0, 0);
+        vm.current_time = 1.0;
+        vm.sfx_play(0, -1);
+        vm.sfx_play(1, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1), (1, 2)]);
+    }
+
+    #[test]
+    fn sfx_negative_id_stops_all_playbacks() {
+        let mut vm = vm_with_sfx(&[2, 2]);
+        vm.sfx_play(0, -1);
+        vm.sfx_play(1, -1);
+        vm.sfx_queue.clear();
+
+        vm.sfx_play(-1, 0);
+        assert_eq!(vm.sfx_queue, vec![(-1, 0)]);
+
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(-1, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn sfx_zero_speed_uses_default() {
+        let mut vm = vm_with_sfx(&[2]);
+        vm.set_sfx_speeds(&[0, 25]);
+        assert_eq!(vm.sfx_speeds()[0], DEFAULT_SFX_SPEED);
+        assert_eq!(vm.sfx_speeds()[1], 25);
+    }
+
+    #[test]
+    fn sfx_ignores_invalid_ids_and_empty_songs() {
+        let mut vm = vm_with_sfx(&[0]);
+        vm.sfx_play(0, -1);
+        vm.sfx_play(MAX_SONG_COUNT as i16, -1);
+        assert!(vm.sfx_queue.is_empty());
     }
 
     #[test]
