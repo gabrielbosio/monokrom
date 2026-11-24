@@ -55,10 +55,20 @@ pub const SONG_LENGTH_TABLE_SIZE: usize = MAX_SONG_COUNT; // 256
 
 pub const EVENT_SIZE: usize = 3;
 pub const FRAME_SIZE: usize = MUSIC_CHANNELS * EVENT_SIZE; // 12
-pub const FRAME_POOL_START: usize = SONG_LENGTH_TABLE_START + SONG_LENGTH_TABLE_SIZE;
+
+pub const SFX_METADATA_START: usize = SONG_LENGTH_TABLE_START;
+pub const SFX_FRAME_TABLE_START: usize = SFX_METADATA_START + SONG_LENGTH_TABLE_SIZE;
+pub const SFX_FRAME_TABLE_SIZE: usize = MAX_SONG_COUNT; // 256
+pub const SFX_SPEED_TABLE_START: usize = SFX_FRAME_TABLE_START + SFX_FRAME_TABLE_SIZE;
+pub const SFX_SPEED_TABLE_SIZE: usize = MAX_SONG_COUNT; // 256
+pub const SFX_METADATA_SIZE: usize =
+    SONG_LENGTH_TABLE_SIZE + SFX_FRAME_TABLE_SIZE + SFX_SPEED_TABLE_SIZE; // 768
+pub const SFX_FRAME_INACTIVE: u8 = 0xFF;
+
+pub const FRAME_POOL_START: usize = SFX_METADATA_START + SFX_METADATA_SIZE; // 0x5400
 pub const FRAME_POOL_END: usize = 0x7FE0;
-pub const FRAME_POOL_SIZE: usize = FRAME_POOL_END - FRAME_POOL_START; // 11744
-pub const MAX_TOTAL_FRAMES: usize = 978;
+pub const FRAME_POOL_SIZE: usize = FRAME_POOL_END - FRAME_POOL_START; // 11232
+pub const MAX_TOTAL_FRAMES: usize = 936;
 
 pub const WAVE_RAM_START: usize = FRAME_POOL_END;
 pub const WAVE_RAM_SIZE: usize = 16;
@@ -68,13 +78,16 @@ pub const APU_REGION_SIZE: usize = 16;
 pub const APU_MASTER_VOLUME: usize = APU_REGION_START;
 pub const APU_PANNING: usize = APU_REGION_START + 1;
 
-pub const SFX_REGION_START: usize = SONG_LENGTH_TABLE_START;
-pub const SFX_REGION_SIZE: usize = SONG_LENGTH_TABLE_SIZE + FRAME_POOL_SIZE; // 12000
-pub const UI_SECTION_SIZE: usize = MAX_SONG_COUNT; // 256
+pub const SFX_REGION_START: usize = SFX_METADATA_START;
+pub const SFX_REGION_SIZE: usize = SFX_METADATA_SIZE + FRAME_POOL_SIZE; // 12000
 
 pub const DEFAULT_SFX_SPEED: u8 = 60;
 
-const _: () = assert!(FRAME_POOL_SIZE == 11744);
-const _: () = assert!(MAX_TOTAL_FRAMES * FRAME_SIZE <= FRAME_POOL_SIZE);
+const _: () = assert!(SFX_METADATA_SIZE == 768);
+const _: () = assert!(SFX_SPEED_TABLE_START + SFX_SPEED_TABLE_SIZE == FRAME_POOL_START);
+const _: () = assert!(FRAME_POOL_SIZE == 11232);
+const _: () = assert!(MAX_TOTAL_FRAMES * FRAME_SIZE == FRAME_POOL_SIZE);
 const _: () = assert!(SFX_REGION_SIZE == 12000);
+const _: () = assert!(FRAME_POOL_END == WAVE_RAM_START);
+const _: () = assert!(WAVE_RAM_START == 0x7FE0);
 const _: () = assert!(APU_REGION_START + APU_REGION_SIZE == 0x8000);

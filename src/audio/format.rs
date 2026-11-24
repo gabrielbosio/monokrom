@@ -1,6 +1,7 @@
 use crate::config::{
-    DEFAULT_SFX_SPEED, EVENT_SIZE, FRAME_SIZE, MAX_SONG_COUNT, MAX_TOTAL_FRAMES, MUSIC_CHANNELS,
-    SONG_LENGTH_TABLE_SIZE, UI_SECTION_SIZE, WAVE_TABLE_COUNT, WAVE_TABLE_SIZE,
+    DEFAULT_SFX_SPEED, EVENT_SIZE, FRAME_POOL_SIZE, FRAME_POOL_START, FRAME_SIZE, MAX_SONG_COUNT,
+    MAX_TOTAL_FRAMES, MUSIC_CHANNELS, SFX_SPEED_TABLE_SIZE, SFX_SPEED_TABLE_START,
+    SONG_LENGTH_TABLE_SIZE, SONG_LENGTH_TABLE_START, WAVE_TABLE_COUNT, WAVE_TABLE_SIZE,
 };
 
 pub type Wave = [u8; WAVE_TABLE_SIZE];
@@ -116,15 +117,16 @@ impl SoundData {
 
     pub fn to_sfx_bytes(&self) -> Vec<u8> {
         let total_frames = self.used_frames().min(MAX_TOTAL_FRAMES);
-        let mut bytes = vec![0u8; SONG_LENGTH_TABLE_SIZE + total_frames * FRAME_SIZE];
+        let speed_offset = SONG_LENGTH_TABLE_SIZE + total_frames * FRAME_SIZE;
+        let mut bytes = vec![0u8; speed_offset + SFX_SPEED_TABLE_SIZE];
         for (index, song) in self.songs.iter().take(MAX_SONG_COUNT).enumerate() {
             bytes[index] = song.length().min(255) as u8;
         }
         let mut offset = SONG_LENGTH_TABLE_SIZE;
-        for song in self.songs.iter().take(MAX_SONG_COUNT) {
+        'frames: for song in self.songs.iter().take(MAX_SONG_COUNT) {
             for frame in &song.frames {
-                if offset + FRAME_SIZE > bytes.len() {
-                    return bytes;
+                if offset + FRAME_SIZE > speed_offset {
+                    break 'frames;
                 }
                 for event in frame {
                     bytes[offset..offset + EVENT_SIZE].copy_from_slice(&event.to_bytes());
@@ -132,6 +134,8 @@ impl SoundData {
                 }
             }
         }
+        bytes[speed_offset..speed_offset + SFX_SPEED_TABLE_SIZE]
+            .copy_from_slice(&self.to_speed_bytes());
         bytes
     }
 
@@ -159,18 +163,23 @@ impl SoundData {
                 song.frames.push(frame);
             }
         }
+        self.set_speed_bytes(
+            bytes
+                .get(offset..offset + SFX_SPEED_TABLE_SIZE)
+                .unwrap_or(&[]),
+        );
     }
 
-    pub fn to_ui_bytes(&self) -> Vec<u8> {
-        let mut bytes = vec![DEFAULT_SFX_SPEED; UI_SECTION_SIZE];
-        for (index, song) in self.songs.iter().take(UI_SECTION_SIZE).enumerate() {
+    pub fn to_speed_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![DEFAULT_SFX_SPEED; SFX_SPEED_TABLE_SIZE];
+        for (index, song) in self.songs.iter().take(SFX_SPEED_TABLE_SIZE).enumerate() {
             bytes[index] = song.speed.max(1);
         }
         bytes
     }
 
-    pub fn set_ui_bytes(&mut self, bytes: &[u8]) {
-        for (index, song) in self.songs.iter_mut().take(UI_SECTION_SIZE).enumerate() {
+    pub fn set_speed_bytes(&mut self, bytes: &[u8]) {
+        for (index, song) in self.songs.iter_mut().take(SFX_SPEED_TABLE_SIZE).enumerate() {
             let speed = bytes.get(index).copied().unwrap_or(DEFAULT_SFX_SPEED);
             song.speed = if speed == 0 { DEFAULT_SFX_SPEED } else { speed };
         }
@@ -178,15 +187,65 @@ impl SoundData {
 
     pub fn append_to_source(&self, content: &mut String) {
         append_hex_section(content, "__wav__", &self.to_wave_bytes());
-        append_hex_section(content, "__sfx__", &self.to_sfx_bytes());
-        if self
-            .songs
-            .iter()
-            .any(|song| song.speed != DEFAULT_SFX_SPEED)
+        if self.used_frames() > 0
+            || self
+                .songs
+                .iter()
+                .any(|song| song.speed != DEFAULT_SFX_SPEED)
         {
-            append_hex_section(content, "__ui__", &self.to_ui_bytes());
+            append_hex_section(content, "__sfx__", &self.to_sfx_bytes());
         }
     }
+}
+
+pub fn write_sfx_memory(bytes: &[u8], memory: &mut [u8]) {
+    let lengths =
+        &mut memory[SONG_LENGTH_TABLE_START..SONG_LENGTH_TABLE_START + SONG_LENGTH_TABLE_SIZE];
+    lengths.fill(0);
+    let length_count = bytes.len().min(SONG_LENGTH_TABLE_SIZE);
+    lengths[..length_count].copy_from_slice(&bytes[..length_count]);
+
+    let total_frames = lengths
+        .iter()
+        .map(|byte| *byte as usize)
+        .sum::<usize>()
+        .min(MAX_TOTAL_FRAMES);
+    let frame_bytes = total_frames * FRAME_SIZE;
+    let frames = &mut memory[FRAME_POOL_START..FRAME_POOL_START + FRAME_POOL_SIZE];
+    frames.fill(0);
+    if bytes.len() > SONG_LENGTH_TABLE_SIZE {
+        let available = bytes.len() - SONG_LENGTH_TABLE_SIZE;
+        let copy_len = available.min(frame_bytes);
+        frames[..copy_len]
+            .copy_from_slice(&bytes[SONG_LENGTH_TABLE_SIZE..SONG_LENGTH_TABLE_SIZE + copy_len]);
+    }
+
+    let speeds = &mut memory[SFX_SPEED_TABLE_START..SFX_SPEED_TABLE_START + SFX_SPEED_TABLE_SIZE];
+    speeds.fill(DEFAULT_SFX_SPEED);
+    let speed_start = SONG_LENGTH_TABLE_SIZE + frame_bytes;
+    if let Some(bytes) = bytes.get(speed_start..speed_start + SFX_SPEED_TABLE_SIZE) {
+        speeds.copy_from_slice(bytes);
+    }
+}
+
+pub fn read_sfx_memory(memory: &[u8]) -> Vec<u8> {
+    let lengths =
+        &memory[SONG_LENGTH_TABLE_START..SONG_LENGTH_TABLE_START + SONG_LENGTH_TABLE_SIZE];
+    let total_frames = lengths
+        .iter()
+        .map(|byte| *byte as usize)
+        .sum::<usize>()
+        .min(MAX_TOTAL_FRAMES);
+    let mut bytes = Vec::with_capacity(
+        SONG_LENGTH_TABLE_SIZE + total_frames * FRAME_SIZE + SFX_SPEED_TABLE_SIZE,
+    );
+    bytes.extend_from_slice(lengths);
+    bytes
+        .extend_from_slice(&memory[FRAME_POOL_START..FRAME_POOL_START + total_frames * FRAME_SIZE]);
+    bytes.extend_from_slice(
+        &memory[SFX_SPEED_TABLE_START..SFX_SPEED_TABLE_START + SFX_SPEED_TABLE_SIZE],
+    );
+    bytes
 }
 
 fn append_hex_section(content: &mut String, marker: &str, bytes: &[u8]) {
@@ -217,9 +276,9 @@ mod tests {
         assert_eq!(data.unused_frames(), MAX_TOTAL_FRAMES - 8);
         assert_eq!(
             data.to_sfx_bytes().len(),
-            SONG_LENGTH_TABLE_SIZE + 8 * FRAME_SIZE
+            SONG_LENGTH_TABLE_SIZE + 8 * FRAME_SIZE + SFX_SPEED_TABLE_SIZE
         );
-        assert_eq!(data.to_ui_bytes().len(), UI_SECTION_SIZE);
+        assert_eq!(data.to_speed_bytes().len(), SFX_SPEED_TABLE_SIZE);
     }
 
     #[test]
@@ -242,14 +301,41 @@ mod tests {
         data.songs[7]
             .frames
             .resize(2, [Event::default(); MUSIC_CHANNELS]);
+        data.songs[2].speed = 120;
         let bytes = data.to_sfx_bytes();
-        assert_eq!(bytes.len(), SONG_LENGTH_TABLE_SIZE + 5 * FRAME_SIZE);
+        assert_eq!(
+            bytes.len(),
+            SONG_LENGTH_TABLE_SIZE + 5 * FRAME_SIZE + SFX_SPEED_TABLE_SIZE
+        );
         let mut decoded = SoundData::default();
         decoded.set_sfx_bytes(&bytes);
         assert_eq!(decoded.songs[2].frames[1][0], data.songs[2].frames[1][0]);
         assert_eq!(decoded.songs[2].length(), 3);
         assert_eq!(decoded.songs[7].length(), 2);
+        assert_eq!(decoded.songs[2].speed, 120);
         assert_eq!(decoded.used_frames(), 5);
+    }
+
+    #[test]
+    fn sfx_memory_roundtrip() {
+        let mut data = SoundData::default();
+        data.songs[2]
+            .frames
+            .resize(3, [Event::default(); MUSIC_CHANNELS]);
+        data.songs[2].frames[1][0] = Event {
+            param: 34,
+            volume_timbre: 0xC2,
+            extra: 0x13,
+        };
+        let bytes = data.to_sfx_bytes();
+        let mut memory = vec![0xAAu8; 0x8000];
+        write_sfx_memory(&bytes, &mut memory);
+        assert_eq!(read_sfx_memory(&memory), bytes);
+        assert_eq!(memory[crate::config::SFX_FRAME_TABLE_START], 0xAA);
+        assert_eq!(
+            memory[crate::config::SFX_SPEED_TABLE_START],
+            DEFAULT_SFX_SPEED
+        );
     }
 
     #[test]
@@ -257,7 +343,7 @@ mod tests {
         let data = SoundData::default();
         assert_eq!(
             data.to_sfx_bytes().len(),
-            SONG_LENGTH_TABLE_SIZE + 8 * FRAME_SIZE
+            SONG_LENGTH_TABLE_SIZE + 8 * FRAME_SIZE + SFX_SPEED_TABLE_SIZE
         );
         let mut content = String::new();
         data.append_to_source(&mut content);
@@ -278,13 +364,13 @@ mod tests {
     }
 
     #[test]
-    fn wave_and_ui_roundtrip() {
+    fn wave_and_speed_roundtrip() {
         let mut data = SoundData::default();
         data.waves[3][0] = 0xAB;
         data.songs[5].speed = 120;
         let mut decoded = SoundData::default();
         decoded.set_wave_bytes(&data.to_wave_bytes());
-        decoded.set_ui_bytes(&data.to_ui_bytes());
+        decoded.set_sfx_bytes(&data.to_sfx_bytes());
         assert_eq!(decoded.waves[3][0], 0xAB);
         assert_eq!(decoded.songs[5].speed, 120);
         assert_eq!(decoded.songs[0].speed, DEFAULT_SFX_SPEED);

@@ -401,8 +401,9 @@ Memory layout:
 | `0x4000` | 4KB | Map data (128 x 32 tiles, 1 byte per tile) |
 | `0x5000` | 256 bytes | Wave tables (16 x 32 4-bit samples) |
 | `0x5100` | 256 bytes | Sfx lengths (256 x 1 byte) |
-| `0x5200` | 11736 bytes | Sfx frames data (978 x 12 bytes) |
-| `0x7FD8` | 8 bytes | Padding |
+| `0x5200` | 256 bytes | Sfx current frame (256 x 1 byte) |
+| `0x5300` | 256 bytes | Sfx speeds (256 x 1 byte) |
+| `0x5400` | 11232 bytes | Sfx frames data (936 x 12 bytes) |
 | `0x7FE0` | 16 bytes | live wave data |
 | `0x7FF0` | 1 byte | Master volume |
 | `0x7FF1` | 1 byte | Channel panning |
@@ -459,7 +460,7 @@ Constants are inlined at compile time.
 
 ### Audio
 
-- `sfx(n: int, frame: int)`: Play frame `frame` of sfx `n`. `n < 0` stops all channels.
+- `sfx(n: int, frame: int)`: Play frame `frame` of sfx `n`. `frame < 0` advances the sfx frame using the sfx speed in frames per second. `n < 0` stops all channels and resets all sfx playback states.
 
 ## Game Loop
 

@@ -13,14 +13,12 @@ mod vm;
 use macroquad::prelude::*;
 
 use app::App;
+use audio::format::write_sfx_memory;
 use config::{
-    APU_MASTER_VOLUME, APU_PANNING, MAP_REGION_START, SFX_REGION_SIZE, SFX_REGION_START,
-    SPRITE_REGION_START, WAVE_RAM_SIZE, WAVE_RAM_START, WAVE_TABLE_REGION_SIZE,
-    WAVE_TABLE_REGION_START,
+    APU_MASTER_VOLUME, APU_PANNING, MAP_REGION_START, SPRITE_REGION_START, WAVE_RAM_SIZE,
+    WAVE_RAM_START, WAVE_TABLE_REGION_SIZE, WAVE_TABLE_REGION_START,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use config::{FRAME_SIZE, MAX_TOTAL_FRAMES, SONG_LENGTH_TABLE_SIZE, UI_SECTION_SIZE};
 use vm::Vm;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -96,41 +94,25 @@ fn apply_data_sections(vm: &mut Vm, payload: &[u8], bc_len: usize) {
             .copy_from_slice(&payload[waves_start..waves_start + WAVE_RAM_SIZE]);
     }
     let sfx_start = waves_start + WAVE_TABLE_REGION_SIZE;
-    let mut sfx_len = 0;
-    if payload.len() >= sfx_start + SONG_LENGTH_TABLE_SIZE {
-        let total_frames: usize = payload[sfx_start..sfx_start + SONG_LENGTH_TABLE_SIZE]
-            .iter()
-            .map(|byte| *byte as usize)
-            .sum();
-        sfx_len = SONG_LENGTH_TABLE_SIZE + total_frames.min(MAX_TOTAL_FRAMES) * FRAME_SIZE;
-    }
-    if payload.len() > sfx_start {
-        vm.memory[SFX_REGION_START..SFX_REGION_START + SFX_REGION_SIZE].fill(0);
-        let sfx_end = (sfx_start + sfx_len).min(payload.len());
-        let sfx = &payload[sfx_start..sfx_end];
-        let copy_len = sfx.len().min(SFX_REGION_SIZE);
-        vm.memory[SFX_REGION_START..SFX_REGION_START + copy_len].copy_from_slice(&sfx[..copy_len]);
-    }
-    let ui_start = sfx_start + sfx_len;
-    if payload.len() >= ui_start + UI_SECTION_SIZE {
-        vm.set_sfx_speeds(&payload[ui_start..ui_start + UI_SECTION_SIZE]);
-    }
+    let sfx = if payload.len() > sfx_start {
+        &payload[sfx_start..]
+    } else {
+        &[]
+    };
+    write_sfx_memory(sfx, &mut vm.memory);
 }
 
 #[cfg(target_arch = "wasm32")]
 fn detect_embedded_game() -> Option<Vm> {
     let full_source = get_embedded_source()?;
-    let (source, spr, map, waves, sfx, ui) = split_data_sections(&full_source);
+    let (source, spr, map, waves, sfx) = split_data_sections(&full_source);
     let bc = compile(source).ok()?;
     let mut vm = Vm::new(&bc, 0.0).ok()?;
-    vm.set_sfx_speeds(&ui);
     vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + 4096].copy_from_slice(&spr);
     vm.memory[MAP_REGION_START..MAP_REGION_START + 4096].copy_from_slice(&map);
     vm.memory[WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
         .copy_from_slice(&waves);
-    vm.memory[SFX_REGION_START..SFX_REGION_START + SFX_REGION_SIZE].fill(0);
-    let sfx_len = sfx.len().min(SFX_REGION_SIZE);
-    vm.memory[SFX_REGION_START..SFX_REGION_START + sfx_len].copy_from_slice(&sfx[..sfx_len]);
+    write_sfx_memory(&sfx, &mut vm.memory);
     vm.memory[APU_MASTER_VOLUME] = 0xFF;
     vm.memory[APU_PANNING] = 0xFF;
     vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
@@ -157,7 +139,7 @@ async fn main() {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::audio::format::{Event, SoundData};
+    use crate::audio::format::{read_sfx_memory, Event, SoundData};
     use crate::config::MUSIC_CHANNELS;
 
     #[test]
@@ -177,11 +159,11 @@ mod tests {
         payload.extend(&[0u8; 4096]);
         payload.extend(&[0u8; WAVE_TABLE_REGION_SIZE]);
         payload.extend(&data.to_sfx_bytes());
-        payload.extend(&data.to_ui_bytes());
 
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         apply_data_sections(&mut vm, &payload, bc_bytes.len());
-        assert_eq!(vm.sfx_speeds()[3], 123);
-        assert_eq!(vm.memory[SFX_REGION_START + 3], 1);
+        assert_eq!(vm.memory[crate::config::SFX_SPEED_TABLE_START + 3], 123);
+        assert_eq!(vm.memory[crate::config::SONG_LENGTH_TABLE_START + 3], 1);
+        assert_eq!(read_sfx_memory(&vm.memory), data.to_sfx_bytes());
     }
 }

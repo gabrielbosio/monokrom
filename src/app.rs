@@ -1,15 +1,15 @@
 use macroquad::prelude::*;
 
 use crate::audio::engine::{SoundEngine, DEFAULT_SAMPLE_RATE};
-use crate::audio::format::SoundData;
+use crate::audio::format::{read_sfx_memory, write_sfx_memory, SoundData};
 use crate::audio::output::AudioOutput;
 use crate::compiler;
 use crate::config::{
     APU_MASTER_VOLUME, APU_PANNING, COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE,
-    CURSOR_BLINK_RATE, DEFAULT_SFX_SPEED, EDITOR_TILES_X, EDITOR_TILES_Y, MAP_REGION_START,
-    MAX_SONG_COUNT, SCREEN_HEIGHT, SCREEN_TILES_X, SCREEN_TILES_Y, SCREEN_WIDTH, SCROLLBAR_WIDTH,
-    SFX_REGION_SIZE, SFX_REGION_START, SPRITE_REGION_START, TILE_HEIGHT, TILE_WIDTH, WAVE_RAM_SIZE,
-    WAVE_RAM_START, WAVE_TABLE_REGION_SIZE, WAVE_TABLE_REGION_START,
+    CURSOR_BLINK_RATE, EDITOR_TILES_X, EDITOR_TILES_Y, MAP_REGION_START, SCREEN_HEIGHT,
+    SCREEN_TILES_X, SCREEN_TILES_Y, SCREEN_WIDTH, SCROLLBAR_WIDTH, SPRITE_REGION_START,
+    TILE_HEIGHT, TILE_WIDTH, WAVE_RAM_SIZE, WAVE_RAM_START, WAVE_TABLE_REGION_SIZE,
+    WAVE_TABLE_REGION_START,
 };
 use crate::editor::{
     operations, Cursor, CursorPosition, History, MapEditor, MapEditorAction, Selection, SfxEditor,
@@ -212,8 +212,7 @@ impl App {
                 &vm.memory
                     [WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE],
             );
-            data.set_sfx_bytes(&vm.memory[SFX_REGION_START..SFX_REGION_START + SFX_REGION_SIZE]);
-            data.set_ui_bytes(vm.sfx_speeds());
+            data.set_sfx_bytes(&read_sfx_memory(&vm.memory));
             vm.memory[APU_MASTER_VOLUME] = 0xFF;
             vm.memory[APU_PANNING] = 0xFF;
             vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
@@ -848,12 +847,8 @@ impl App {
                         vm.memory[WAVE_TABLE_REGION_START
                             ..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
                             .copy_from_slice(&waves);
-                        vm.memory[SFX_REGION_START..SFX_REGION_START + SFX_REGION_SIZE].fill(0);
                         let sfx = self.sound_data.to_sfx_bytes();
-                        let sfx_len = sfx.len().min(SFX_REGION_SIZE);
-                        vm.memory[SFX_REGION_START..SFX_REGION_START + sfx_len]
-                            .copy_from_slice(&sfx[..sfx_len]);
-                        vm.set_sfx_speeds(&self.sound_data.to_ui_bytes());
+                        write_sfx_memory(&sfx, &mut vm.memory);
                         vm.memory[APU_MASTER_VOLUME] = 0xFF;
                         vm.memory[APU_PANNING] = 0xFF;
                         vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
@@ -904,7 +899,6 @@ impl App {
         payload.extend(&self.map_editor.data);
         payload.extend(&self.sound_data.to_wave_bytes());
         payload.extend(&self.sound_data.to_sfx_bytes());
-        payload.extend(&self.sound_data.to_ui_bytes());
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.export_native(name, &payload);
@@ -1544,13 +1538,12 @@ impl App {
     fn open_file(&mut self, filename: &str) -> bool {
         match filesystem::read_file(filename) {
             Ok(content) => {
-                let (source, spr, map, waves, sfx, ui) = split_data_sections(&content);
+                let (source, spr, map, waves, sfx) = split_data_sections(&content);
                 self.sprite_editor.data = spr;
                 self.map_editor.data = map;
                 let mut data = SoundData::default();
                 data.set_wave_bytes(&waves);
                 data.set_sfx_bytes(&sfx);
-                data.set_ui_bytes(&ui);
                 self.sound_data = data;
                 self.audio_engine.stop_all();
                 self.audio_engine.set_data(self.sound_data.clone());
@@ -2371,7 +2364,6 @@ pub type DataSections<'a> = (
     [u8; 4096],
     [u8; WAVE_TABLE_REGION_SIZE],
     Vec<u8>,
-    [u8; MAX_SONG_COUNT],
 );
 
 pub fn split_data_sections(content: &str) -> DataSections<'_> {
@@ -2379,8 +2371,7 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
     const MAP: &str = "\n__map__\n";
     const WAV: &str = "\n__wav__\n";
     const SFX: &str = "\n__sfx__\n";
-    const UI: &str = "\n__ui__\n";
-    let markers = [SPR, MAP, WAV, SFX, UI];
+    let markers = [SPR, MAP, WAV, SFX];
 
     let mut sections: Vec<(&str, usize)> = markers
         .iter()
@@ -2398,7 +2389,6 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
     let mut map = [0u8; 4096];
     let mut waves = [0u8; WAVE_TABLE_REGION_SIZE];
     let mut sfx = Vec::new();
-    let mut ui = [DEFAULT_SFX_SPEED; MAX_SONG_COUNT];
 
     for (index, (marker, pos)) in sections.iter().enumerate() {
         let start = pos + marker.len();
@@ -2412,12 +2402,11 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
             MAP => parse_hex_section(hex, &mut map),
             WAV => parse_hex_section(hex, &mut waves),
             SFX => sfx = parse_hex_section_vec(hex),
-            UI => parse_hex_section(hex, &mut ui),
             _ => {}
         }
     }
 
-    (source, spr, map, waves, sfx, ui)
+    (source, spr, map, waves, sfx)
 }
 
 fn parse_hex_section_vec(hex: &str) -> Vec<u8> {
@@ -2512,17 +2501,17 @@ mod tests {
     #[test]
     fn bricks_sections_parse() {
         let content = include_str!("../examples/bricks.mkr");
-        let (source, _, _, waves, sfx, ui) = split_data_sections(content);
+        let (source, _, _, waves, sfx) = split_data_sections(content);
         assert!(source.contains("fn main()"));
         assert_eq!(waves.len(), WAVE_TABLE_REGION_SIZE);
-        assert_eq!(ui.len(), MAX_SONG_COUNT);
         let mut data = SoundData::default();
         data.set_wave_bytes(&waves);
         data.set_sfx_bytes(&sfx);
-        data.set_ui_bytes(&ui);
         assert_eq!(
             sfx.len(),
-            crate::config::SONG_LENGTH_TABLE_SIZE + data.used_frames() * crate::config::FRAME_SIZE
+            crate::config::SONG_LENGTH_TABLE_SIZE
+                + data.used_frames() * crate::config::FRAME_SIZE
+                + crate::config::SFX_SPEED_TABLE_SIZE
         );
         assert_eq!(data.songs[0].length(), 16);
         assert_eq!(data.songs[1].length(), 6);
@@ -2545,12 +2534,12 @@ mod tests {
         data.songs[5].speed = 120;
         let mut content = String::from("fn main()\nend");
         data.append_to_source(&mut content);
-        let (source, _, _, waves, sfx, ui) = split_data_sections(&content);
+        assert!(!content.contains("__ui__"));
+        let (source, _, _, waves, sfx) = split_data_sections(&content);
         assert_eq!(source, "fn main()\nend");
         let mut decoded = SoundData::default();
         decoded.set_wave_bytes(&waves);
         decoded.set_sfx_bytes(&sfx);
-        decoded.set_ui_bytes(&ui);
         assert_eq!(decoded.waves[3][0], 0xAB);
         assert_eq!(decoded.songs[2].frames[0][0], data.songs[2].frames[0][0]);
         assert_eq!(decoded.songs[5].speed, 120);
