@@ -403,7 +403,9 @@ Memory layout:
 | `0x5100` | 256 bytes | Sfx lengths (256 x 1 byte) |
 | `0x5200` | 256 bytes | Sfx current frame (256 x 1 byte) |
 | `0x5300` | 256 bytes | Sfx speeds (256 x 1 byte) |
-| `0x5400` | 11232 bytes | Sfx frames data (936 x 12 bytes) |
+| `0x5400` | 256 bytes | Sfx loop start frames (256 x 1 byte) |
+| `0x5500` | 10968 bytes | Sfx frames data (914 x 12 bytes) |
+| `0x7FD8` | 8 bytes | padding |
 | `0x7FE0` | 16 bytes | live wave data |
 | `0x7FF0` | 1 byte | Master volume |
 | `0x7FF1` | 1 byte | Channel panning |
@@ -460,7 +462,11 @@ Constants are inlined at compile time.
 
 ### Audio
 
-- `sfx(n: int, frame: int)`: Play frame `frame` of sfx `n`. `frame < 0` advances the sfx frame using the sfx speed in frames per second. `n < 0` stops all channels and resets all sfx playback states.
+- `sfx(n: int, frame: int)`: Play frame `frame` of sfx `n`.
+
+`frame < 0` advances the sfx frame using the sfx speed in frames per second. After the final frame, if loop is enabled, it jumps to the sfx loop start frame.
+
+`n < 0` stops all channels and resets all sfx playback states.
 
 ## Game Loop
 
