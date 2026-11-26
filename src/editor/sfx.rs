@@ -5,7 +5,8 @@ use macroquad::prelude::*;
 use crate::audio::format::{Event, SoundData};
 use crate::audio::notes::{note_parts, NOTE_MAX, NOTE_MIN, NOTE_OFF};
 use crate::config::{
-    COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, MAX_SONG_COUNT, MUSIC_CHANNELS, TILE_WIDTH,
+    COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, MAX_SONG_COUNT, MUSIC_CHANNELS, SFX_LOOP_OFF,
+    TILE_WIDTH,
 };
 use crate::input::{
     is_arrow_modifier_pressed, is_shift_pressed, is_shortcut_modifier_pressed, should_key_fire,
@@ -15,12 +16,14 @@ use crate::render::DrawHelpers;
 const UNDO_LIMIT: usize = 16;
 const VISIBLE_FRAMES: usize = 12;
 const HEADER_Y: f32 = 0.0;
-const ROWS_Y: f32 = 12.0;
+const HEADER2_Y: f32 = 6.0;
+const LOOP_Y: f32 = 18.0;
+const ROWS_Y: f32 = 24.0;
 const ROW_HEIGHT: f32 = 6.0;
 const CELL_WIDTH: f32 = 12.0;
 const CELLS_X: f32 = 12.0;
-const SCROLLBAR_Y: f32 = 37.0;
-const INFO_Y: f32 = 42.0;
+const SCROLLBAR_Y: f32 = 49.0;
+const INFO_Y: f32 = 54.0;
 const CH_NAMES: [&str; MUSIC_CHANNELS] = ["P1", "P2", "WV", "NS"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +31,7 @@ enum HeaderField {
     Sfx,
     Speed,
     Len,
+    Loop,
 }
 
 impl HeaderField {
@@ -35,15 +39,17 @@ impl HeaderField {
         match self {
             Self::Sfx => Self::Speed,
             Self::Speed => Self::Len,
-            Self::Len => Self::Sfx,
+            Self::Len => Self::Loop,
+            Self::Loop => Self::Sfx,
         }
     }
 
     fn prev(self) -> Self {
         match self {
-            Self::Sfx => Self::Len,
+            Self::Sfx => Self::Loop,
             Self::Speed => Self::Sfx,
             Self::Len => Self::Speed,
+            Self::Loop => Self::Len,
         }
     }
 }
@@ -240,11 +246,25 @@ impl SfxEditor {
                     return SfxEditorOutput::none();
                 }
                 self.push_undo(data);
-                data.songs[self.song as usize]
-                    .frames
-                    .resize(next, [Event::default(); MUSIC_CHANNELS]);
+                let song = &mut data.songs[self.song as usize];
+                song.frames.resize(next, [Event::default(); MUSIC_CHANNELS]);
+                song.normalize_loop();
                 self.frame = self.frame.min(next.saturating_sub(1) as u16);
                 self.ensure_cursor_visible(data);
+                SfxEditorOutput::modified()
+            }
+            HeaderField::Loop => {
+                let length = self.length(data);
+                if length == 0 {
+                    return SfxEditorOutput::none();
+                }
+                let current = data.songs[self.song as usize].loop_start;
+                let next = next_loop_start(current, (length - 1) as u8, len_step, up);
+                if next == current {
+                    return SfxEditorOutput::none();
+                }
+                self.push_undo(data);
+                data.songs[self.song as usize].loop_start = next;
                 SfxEditorOutput::modified()
             }
         }
@@ -612,8 +632,11 @@ impl SfxEditor {
         self.scroll_frame = self.scroll_frame.min(max_scroll);
     }
 
-    fn clamp_state(&mut self, data: &SoundData) {
+    fn clamp_state(&mut self, data: &mut SoundData) {
         self.song = self.song.min((MAX_SONG_COUNT - 1) as u8);
+        if let Some(song) = data.songs.get_mut(self.song as usize) {
+            song.normalize_loop();
+        }
         let length = self.length(data);
         if length == 0 {
             self.frame = 0;
@@ -625,7 +648,7 @@ impl SfxEditor {
         self.param = self.param.min(self.param_count() - 1);
     }
 
-    fn clamp_after_song_change(&mut self, data: &SoundData) {
+    fn clamp_after_song_change(&mut self, data: &mut SoundData) {
         self.scroll_frame = 0;
         self.clamp_state(data);
     }
@@ -672,36 +695,34 @@ impl SfxEditor {
         let len = format!("LEN {:03}", song.frames.len());
         let frm = format!("FRM {:03}", self.frame);
         let fre = format!("FREE {:03}", free);
+        let loop_field = if song.loop_enabled() {
+            format!("LOOP {:03}", song.loop_start)
+        } else {
+            "LOOP ---".to_string()
+        };
         let tw = TILE_WIDTH as f32;
-        let segments: [(&str, f32, bool, HeaderField); 5] = [
-            (&sfx, 0.0, true, HeaderField::Sfx),
-            (&spd, 8.0 * tw, true, HeaderField::Speed),
-            (&len, 16.0 * tw, true, HeaderField::Len),
-            (&frm, 24.0 * tw, false, HeaderField::Sfx),
-            (&fre, 32.0 * tw, false, HeaderField::Sfx),
-        ];
-        for (text, x, editable, field) in segments {
-            let color = if editable {
-                COLOR_WHITE
-            } else {
-                COLOR_LIGHT_GRAY
+        draw_text(helpers, 0.0, HEADER_Y, &sfx, COLOR_WHITE);
+        draw_text(helpers, 8.0 * tw, HEADER_Y, &spd, COLOR_WHITE);
+        draw_text(helpers, 16.0 * tw, HEADER_Y, &len, COLOR_WHITE);
+        draw_text(helpers, 24.0 * tw, HEADER_Y, &loop_field, COLOR_WHITE);
+        draw_text(helpers, 0.0, HEADER2_Y, &frm, COLOR_LIGHT_GRAY);
+        draw_text(helpers, 8.0 * tw, HEADER2_Y, &fre, COLOR_LIGHT_GRAY);
+
+        if self.header_focus {
+            let (x, width, y) = match self.header_field {
+                HeaderField::Sfx => (0.0, sfx.chars().count() as f32 * tw, HEADER_Y),
+                HeaderField::Speed => (8.0 * tw, spd.chars().count() as f32 * tw, HEADER_Y),
+                HeaderField::Len => (16.0 * tw, len.chars().count() as f32 * tw, HEADER_Y),
+                HeaderField::Loop => (24.0 * tw, loop_field.chars().count() as f32 * tw, HEADER_Y),
             };
-            draw_text(helpers, x, HEADER_Y, text, color);
-            if self.header_focus && editable && field == self.header_field {
-                helpers.draw_rect(
-                    x,
-                    HEADER_Y + 5.0,
-                    text.chars().count() as f32 * tw,
-                    1.0,
-                    COLOR_WHITE,
-                );
-            }
+            helpers.draw_rect(x, y + 5.0, width, 1.0, COLOR_WHITE);
         }
     }
 
     fn draw_body(&self, data: &SoundData, helpers: &DrawHelpers) {
         let length = self.length(data);
         let tw = TILE_WIDTH as f32;
+        self.draw_loop_lane(data, helpers);
         for (channel, name) in CH_NAMES.iter().enumerate() {
             let y = ROWS_Y + channel as f32 * ROW_HEIGHT;
             let name_color = if channel == self.channel {
@@ -754,6 +775,36 @@ impl SfxEditor {
                 1.0,
                 COLOR_WHITE,
             );
+        }
+    }
+
+    fn draw_loop_lane(&self, data: &SoundData, helpers: &DrawHelpers) {
+        let song = &data.songs[self.song as usize];
+        let color = if song.loop_enabled() {
+            COLOR_WHITE
+        } else {
+            COLOR_LIGHT_GRAY
+        };
+        draw_text(helpers, 0.0, LOOP_Y, "LP", color);
+        if song.loop_range().is_none() {
+            return;
+        }
+        let last = song.frames.len() - 1;
+        let start_x = loop_marker_x(song.loop_start as usize, self.scroll_frame);
+        let end_x = loop_marker_x(last, self.scroll_frame);
+        let tw = TILE_WIDTH as f32;
+        if song.loop_start as usize == last {
+            if let Some(x) = start_x {
+                helpers.draw_char('S', x, LOOP_Y, COLOR_WHITE);
+                helpers.draw_char('E', x + 2.0 * tw, LOOP_Y, COLOR_WHITE);
+            }
+        } else {
+            if let Some(x) = start_x {
+                helpers.draw_char('S', x, LOOP_Y, COLOR_WHITE);
+            }
+            if let Some(x) = end_x {
+                helpers.draw_char('E', x + 2.0 * tw, LOOP_Y, COLOR_WHITE);
+            }
         }
     }
 
@@ -898,6 +949,25 @@ fn next_length(length: usize, unused: usize, step: usize, up: bool) -> usize {
     }
 }
 
+fn next_loop_start(current: u8, last: u8, step: i32, up: bool) -> u8 {
+    if up {
+        if current == SFX_LOOP_OFF {
+            0
+        } else {
+            (current as i32 + step).min(last as i32) as u8
+        }
+    } else if current == SFX_LOOP_OFF {
+        SFX_LOOP_OFF
+    } else {
+        let next = current as i32 - step;
+        if next < 0 {
+            SFX_LOOP_OFF
+        } else {
+            next.min(last as i32) as u8
+        }
+    }
+}
+
 fn is_start_event(channel: usize, event: Event) -> bool {
     if channel == 3 {
         event.param == 1
@@ -979,6 +1049,14 @@ fn draw_text(helpers: &DrawHelpers, x: f32, y: f32, text: &str, color: Color) {
     }
 }
 
+fn loop_marker_x(frame: usize, scroll: u16) -> Option<f32> {
+    let first = scroll as usize;
+    if frame < first || frame >= first + VISIBLE_FRAMES {
+        return None;
+    }
+    Some(CELLS_X + (frame - first) as f32 * CELL_WIDTH)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -986,6 +1064,7 @@ mod tests {
     fn song_with_note_and_off() -> SoundData {
         let mut data = SoundData::default();
         data.songs[0].frames = vec![[Event::default(); MUSIC_CHANNELS]; 4];
+        data.songs[0].reset_loop_range();
         let mut note = Event {
             param: 34,
             ..Event::default()
@@ -1114,12 +1193,52 @@ mod tests {
 
     #[test]
     fn clamp_state_keeps_cursor_in_range() {
-        let data = song_with_note_and_off();
+        let mut data = song_with_note_and_off();
         let mut editor = SfxEditor::new();
         editor.frame = 10;
         editor.param = 99;
-        editor.clamp_state(&data);
+        editor.clamp_state(&mut data);
         assert_eq!(editor.frame, 3);
         assert_eq!(editor.param, editor.param_count() - 1);
+    }
+
+    #[test]
+    fn header_fields_cycle() {
+        assert_eq!(HeaderField::Loop.next(), HeaderField::Sfx);
+        assert_eq!(HeaderField::Sfx.prev(), HeaderField::Loop);
+        assert_eq!(HeaderField::Len.next(), HeaderField::Loop);
+        assert_eq!(HeaderField::Loop.prev(), HeaderField::Len);
+    }
+
+    #[test]
+    fn loop_markers_align_with_visible_cells() {
+        assert_eq!(loop_marker_x(0, 0), Some(CELLS_X));
+        assert_eq!(loop_marker_x(7, 0), Some(CELLS_X + 7.0 * CELL_WIDTH));
+        assert_eq!(loop_marker_x(12, 0), None);
+        assert_eq!(loop_marker_x(12, 12), Some(CELLS_X));
+        assert_eq!(loop_marker_x(11, 12), None);
+    }
+
+    #[test]
+    fn loop_start_editing_cycles_off_and_clamps() {
+        assert_eq!(next_loop_start(SFX_LOOP_OFF, 7, 8, true), 0);
+        assert_eq!(next_loop_start(0, 7, 1, false), SFX_LOOP_OFF);
+        assert_eq!(next_loop_start(3, 7, 8, false), SFX_LOOP_OFF);
+        assert_eq!(next_loop_start(5, 7, 8, true), 7);
+        assert_eq!(next_loop_start(7, 7, 1, true), 7);
+        assert_eq!(next_loop_start(SFX_LOOP_OFF, 7, 1, false), SFX_LOOP_OFF);
+    }
+
+    #[test]
+    fn clamp_state_clamps_loop_start_to_last_frame() {
+        let mut data = song_with_note_and_off();
+        data.songs[0].loop_start = 20;
+        let mut editor = SfxEditor::new();
+        editor.clamp_state(&mut data);
+        assert_eq!(data.songs[0].loop_start, 3);
+
+        data.songs[0].frames.clear();
+        editor.clamp_state(&mut data);
+        assert_eq!(data.songs[0].loop_start, SFX_LOOP_OFF);
     }
 }

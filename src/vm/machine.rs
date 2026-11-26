@@ -1,8 +1,10 @@
+use crate::audio::format::loop_range;
 use crate::compiler::bytecode::*;
 use crate::config::{
     DEFAULT_SFX_SPEED, MAP_HEIGHT, MAP_REGION_START, MAP_WIDTH, MAX_SONG_COUNT, SFX_FRAME_INACTIVE,
-    SFX_FRAME_TABLE_SIZE, SFX_FRAME_TABLE_START, SFX_REGION_START, SFX_SPEED_TABLE_SIZE,
-    SFX_SPEED_TABLE_START, SPRITE_COUNT, SPRITE_REGION_START, SPRITE_SIZE,
+    SFX_FRAME_TABLE_SIZE, SFX_FRAME_TABLE_START, SFX_LOOP_OFF, SFX_LOOP_START_TABLE_SIZE,
+    SFX_LOOP_START_TABLE_START, SFX_REGION_START, SFX_SPEED_TABLE_SIZE, SFX_SPEED_TABLE_START,
+    SPRITE_COUNT, SPRITE_REGION_START, SPRITE_SIZE,
 };
 use crate::render::font::FONT_DATA;
 
@@ -158,6 +160,9 @@ impl Vm {
             .fill(SFX_FRAME_INACTIVE);
         vm.memory[SFX_SPEED_TABLE_START..SFX_SPEED_TABLE_START + SFX_SPEED_TABLE_SIZE]
             .fill(DEFAULT_SFX_SPEED);
+        vm.memory
+            [SFX_LOOP_START_TABLE_START..SFX_LOOP_START_TABLE_START + SFX_LOOP_START_TABLE_SIZE]
+            .fill(SFX_LOOP_OFF);
 
         Ok(vm)
     }
@@ -209,10 +214,18 @@ impl Vm {
         let speed = self.memory[SFX_SPEED_TABLE_START + index];
         let speed = if speed == 0 { DEFAULT_SFX_SPEED } else { speed };
         playback.phase += elapsed * speed as f64;
+        let loop_range = loop_range(self.memory[SFX_LOOP_START_TABLE_START + index], length);
         while playback.phase >= 1.0 {
             playback.phase -= 1.0;
             let current = self.memory[SFX_FRAME_TABLE_START + index] as usize;
             let next = current + 1;
+            if let Some((start, end)) = loop_range {
+                if current <= end && next > end {
+                    self.memory[SFX_FRAME_TABLE_START + index] = start as u8;
+                    self.sfx_queue.push((n, start as i16));
+                    continue;
+                }
+            }
             if next >= length {
                 playback.finished = true;
                 playback.phase = 0.0;
@@ -932,6 +945,10 @@ mod tests {
         vm.memory[SFX_SPEED_TABLE_START + n] = speed;
     }
 
+    fn set_sfx_loop(vm: &mut Vm, n: usize, start: u8) {
+        vm.memory[SFX_LOOP_START_TABLE_START + n] = start;
+    }
+
     #[test]
     fn halt_immediately() {
         let bc = make_bc(vec![OP_HALT], 0);
@@ -1570,6 +1587,46 @@ end";
         vm.current_time = 1.0;
         vm.sfx_play(0, -1);
         assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1), (0, 2)]);
+    }
+
+    #[test]
+    fn sfx_auto_loops_at_inclusive_end() {
+        let mut vm = vm_with_sfx(&[4]);
+        set_sfx_speed(&mut vm, 0, 2);
+        set_sfx_loop(&mut vm, 0, 1);
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0)]);
+
+        vm.current_time = 0.5;
+        vm.sfx_play(0, -1);
+        vm.current_time = 1.0;
+        vm.sfx_play(0, -1);
+        vm.current_time = 1.5;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1), (0, 2), (0, 3)]);
+
+        vm.current_time = 2.0;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1), (0, 2), (0, 3), (0, 1)]);
+        assert_eq!(sfx_frame(&vm, 0), 1);
+    }
+
+    #[test]
+    fn sfx_single_frame_loop_repeats_without_finishing() {
+        let mut vm = vm_with_sfx(&[3]);
+        set_sfx_speed(&mut vm, 0, 2);
+        set_sfx_loop(&mut vm, 0, 2);
+        vm.sfx_play(0, -1);
+        vm.current_time = 0.5;
+        vm.sfx_play(0, -1);
+        vm.current_time = 1.0;
+        vm.sfx_play(0, -1);
+        vm.current_time = 1.5;
+        vm.sfx_play(0, -1);
+        vm.current_time = 2.0;
+        vm.sfx_play(0, -1);
+        assert_eq!(vm.sfx_queue, vec![(0, 0), (0, 1), (0, 2), (0, 2), (0, 2)]);
+        assert_eq!(sfx_frame(&vm, 0), 2);
     }
 
     #[test]

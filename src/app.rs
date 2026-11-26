@@ -2512,6 +2512,7 @@ mod tests {
             crate::config::SONG_LENGTH_TABLE_SIZE
                 + data.used_frames() * crate::config::FRAME_SIZE
                 + crate::config::SFX_SPEED_TABLE_SIZE
+                + crate::config::MAX_SONG_COUNT
         );
         assert_eq!(data.songs[0].length(), 16);
         assert_eq!(data.songs[1].length(), 6);

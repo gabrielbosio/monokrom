@@ -299,17 +299,40 @@ impl SoundEngine {
 
     fn preview_step(&mut self) {
         let mut apply: Option<(u8, u16)> = None;
+        let mut finished = false;
         if let Some(preview) = &mut self.preview {
             preview.samples_to_next_frame -= 1.0;
             if preview.samples_to_next_frame <= 0.0 {
                 apply = Some((preview.song, preview.frame));
-                preview.frame = preview.frame.wrapping_add(1);
+                let current = preview.frame as usize;
+                let next = current + 1;
+                if let Some(song) = self.data.songs.get(preview.song as usize) {
+                    let length = song.frames.len();
+                    if let Some((start, end)) = song.loop_range() {
+                        if current <= end && next > end {
+                            preview.frame = start as u16;
+                        } else if next >= length {
+                            finished = true;
+                        } else {
+                            preview.frame = next as u16;
+                        }
+                    } else if next >= length {
+                        finished = true;
+                    } else {
+                        preview.frame = next as u16;
+                    }
+                } else {
+                    finished = true;
+                }
                 preview.samples_to_next_frame +=
                     self.sample_rate as f64 / preview.speed_hz.max(1) as f64;
             }
         }
         if let Some((song, frame)) = apply {
             self.apply_song_frame(song as i16, frame as i16);
+        }
+        if finished {
+            self.clear_channels();
         }
     }
 
@@ -398,6 +421,7 @@ impl SoundEngine {
 mod tests {
     use super::*;
     use crate::audio::format::Song;
+    use crate::config::SFX_LOOP_OFF;
 
     fn channel(engine: &SoundEngine, index: usize) -> &ChannelState {
         &engine.channels[index]
@@ -523,6 +547,60 @@ mod tests {
         let mut out = Vec::new();
         engine.render_samples(1, &mut out);
         assert!(channel(&engine, 0).gate);
+    }
+
+    fn advance_preview_frame(engine: &mut SoundEngine) {
+        if let Some(preview) = &mut engine.preview {
+            preview.samples_to_next_frame = 0.0;
+        }
+        let mut out = Vec::new();
+        engine.render_samples(1, &mut out);
+    }
+
+    #[test]
+    fn preview_loops_at_inclusive_end() {
+        let mut data = test_data();
+        data.songs[0].frames.resize(4, [Event::default(); 4]);
+        data.songs[0].loop_start = 1;
+        let mut engine = SoundEngine::new(48000, data);
+        engine.start_preview(0, 0);
+
+        advance_preview_frame(&mut engine);
+        assert_eq!(engine.preview.as_ref().unwrap().frame, 1);
+        advance_preview_frame(&mut engine);
+        assert_eq!(engine.preview.as_ref().unwrap().frame, 2);
+        advance_preview_frame(&mut engine);
+        assert_eq!(engine.preview.as_ref().unwrap().frame, 3);
+        advance_preview_frame(&mut engine);
+        assert_eq!(engine.preview.as_ref().unwrap().frame, 1);
+    }
+
+    #[test]
+    fn single_frame_loop_repeats_the_same_frame() {
+        let mut data = test_data();
+        data.songs[0].frames.resize(3, [Event::default(); 4]);
+        data.songs[0].loop_start = 2;
+        let mut engine = SoundEngine::new(48000, data);
+        engine.start_preview(0, 2);
+
+        advance_preview_frame(&mut engine);
+        assert_eq!(engine.preview.as_ref().unwrap().frame, 2);
+        advance_preview_frame(&mut engine);
+        assert_eq!(engine.preview.as_ref().unwrap().frame, 2);
+    }
+
+    #[test]
+    fn preview_stops_at_end_without_loop() {
+        let mut data = test_data();
+        data.songs[0].loop_start = SFX_LOOP_OFF;
+        let mut engine = SoundEngine::new(48000, data);
+        engine.start_preview(0, 0);
+
+        advance_preview_frame(&mut engine);
+        assert!(engine.preview.is_some());
+        advance_preview_frame(&mut engine);
+        assert!(engine.preview.is_none());
+        assert!(!channel(&engine, 0).gate);
     }
 
     #[test]
