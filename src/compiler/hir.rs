@@ -57,6 +57,7 @@ pub enum Intrinsic {
     Traces,
     Time,
     Rnd,
+    Rndu,
     Exp,
     Log,
     Pow,

@@ -523,4 +523,10 @@ mod tests {
         let bc = compile("fn f(a: uint): fixed\n  return utof(a)\nend");
         assert!(has_opcode(&bc.code, OP_ITOF));
     }
+
+    #[test]
+    fn rndu_uses_rndu_opcode() {
+        let bc = compile("fn f(n: uint): uint\n  return rndu(n)\nend");
+        assert!(has_opcode(&bc.code, OP_RNDU));
+    }
 }

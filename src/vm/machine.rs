@@ -694,6 +694,18 @@ impl Vm {
                     self.push((self.rng_state % n as u32) as i16)?;
                 }
             }
+            OP_RNDU => {
+                let n = self.pop()? as u16;
+                if n == 0 {
+                    self.push(0)?;
+                } else {
+                    // xorshift32
+                    self.rng_state ^= self.rng_state << 13;
+                    self.rng_state ^= self.rng_state >> 17;
+                    self.rng_state ^= self.rng_state << 5;
+                    self.push((self.rng_state % n as u32) as i16)?;
+                }
+            }
             OP_EXP => {
                 let x = self.pop()?;
                 self.push(((x as f32 / FP_SCALE).exp() * FP_SCALE) as i16)?;
@@ -1269,6 +1281,47 @@ mod tests {
         let result = vm.run_until_flip().unwrap();
         assert_eq!(result, VmResult::Flip);
         assert_eq!(vm.trace_output, vec!["0".to_string()]);
+    }
+
+    #[test]
+    fn rndu_zero_does_not_advance_rng() {
+        let bc = make_bc(vec![OP_PUSH0, OP_RNDU, OP_STORE_LOCAL, 0, 0, OP_HALT], 1);
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.rng_state = 12345;
+        vm.run_until_flip().unwrap();
+        assert_eq!(local(&vm, 0), 0);
+        assert_eq!(vm.rng_state, 12345);
+    }
+
+    #[test]
+    fn rndu_uses_unsigned_max() {
+        let bc = make_bc(
+            vec![
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_RNDU,
+                OP_STORE_LOCAL,
+                0,
+                0,
+                OP_HALT,
+            ],
+            1,
+        );
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.rng_state = 1;
+        vm.run_until_flip().unwrap();
+        assert_eq!(local(&vm, 0), 8229);
+    }
+
+    #[test]
+    fn rndu_compiled() {
+        let src = "fn main()\n  traceu(rndu(0u))\n  traceu(rndu(1u))\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["0".to_string(), "0".to_string()]);
     }
 
     #[test]

@@ -98,6 +98,7 @@ impl TypeCheckCtx {
             ("traces", Traces, vec![Str], Void),
             ("time", Time, vec![], Int),
             ("rnd", Rnd, vec![Int], Int),
+            ("rndu", Rndu, vec![Uint], Uint),
             ("exp", Exp, vec![Fixed], Fixed),
             ("log", Log, vec![Fixed], Fixed),
             ("pow", Pow, vec![Fixed, Fixed], Fixed),
@@ -2206,5 +2207,18 @@ mod tests {
     fn uint_array_index_requires_conversion() {
         let errs = lower_err("a: array[2] of int\nfn f(i: uint)\n  cls(a[i])\nend");
         assert!(errs.iter().any(|e| e.message.contains("index must be int")));
+    }
+
+    #[test]
+    fn rndu_requires_uint() {
+        let _hir = lower("fn f(n: uint): uint\n  return rndu(n)\nend");
+        let hir = lower("x = rndu(10u)");
+        assert_eq!(hir.globals[0].ty, HirType::Uint);
+
+        let errs = lower_err("x = rndu(10)");
+        assert!(errs.iter().any(|e| e.message.contains("rndu arg 1")));
+
+        let errs = lower_err("x = rndu()");
+        assert!(errs.iter().any(|e| e.message.contains("expected 1 args")));
     }
 }
