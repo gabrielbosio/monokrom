@@ -3,6 +3,7 @@ use crate::compiler::ast::{BinOp, UnaryOp};
 #[derive(Debug, Clone, PartialEq)]
 pub enum HirType {
     Int,
+    Uint,
     Fixed,
     Bool,
     Str,
@@ -16,6 +17,7 @@ impl std::fmt::Display for HirType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Int => write!(f, "int"),
+            Self::Uint => write!(f, "uint"),
             Self::Fixed => write!(f, "fixed"),
             Self::Bool => write!(f, "bool"),
             Self::Str => write!(f, "str"),
@@ -61,8 +63,16 @@ pub enum Intrinsic {
     Atan2,
     Ftoi,
     Itof,
+    Ftou,
+    Utof,
+    Itou,
+    Utoi,
     Tracef,
     Printf,
+    Printu,
+    Traceu,
+    Minu,
+    Maxu,
     Mget,
     Mset,
     Map,
@@ -82,6 +92,7 @@ pub struct HirExpr {
 #[derive(Debug, Clone, PartialEq)]
 pub enum HirExprKind {
     IntLit(i16),
+    UintLit(u16),
     FixedLit(i16),
     BoolLit(bool),
     StrLit(u16),
@@ -151,6 +162,7 @@ pub enum HirStmt {
     ForRange {
         var: LocalId,
         var_name: String,
+        var_ty: HirType,
         start: HirExpr,
         end: HirExpr,
         inclusive: bool,
@@ -224,7 +236,7 @@ pub struct HirModule {
 
 pub fn type_size(ty: &HirType, structs: &[HirStruct]) -> u16 {
     match ty {
-        HirType::Int | HirType::Fixed | HirType::Str | HirType::Ref(_) => 2,
+        HirType::Int | HirType::Uint | HirType::Fixed | HirType::Str | HirType::Ref(_) => 2,
         HirType::Bool => 1,
         HirType::Void => 0,
         HirType::Array(elem, count) => type_size(elem, structs) * (*count as u16),

@@ -121,6 +121,19 @@ fn binop_opcode(op: BinOp) -> u8 {
     }
 }
 
+fn uint_binop_opcode(op: BinOp) -> u8 {
+    match op {
+        BinOp::Div => OP_UDIV,
+        BinOp::Mod => OP_UMOD,
+        BinOp::Lt => OP_ULT,
+        BinOp::Gt => OP_UGT,
+        BinOp::Leq => OP_ULEQ,
+        BinOp::Geq => OP_UGEQ,
+        BinOp::Shr => OP_USHR,
+        other => binop_opcode(other),
+    }
+}
+
 fn unaryop_opcode(op: UnaryOp) -> u8 {
     match op {
         UnaryOp::Neg => OP_NEG,
@@ -208,6 +221,7 @@ fn emit_instruction(
             lhs,
             rhs,
             is_fixed,
+            is_uint,
         } => {
             bc.emit_op(OP_LOAD_LOCAL);
             bc.emit_u16(lhs.0 as u16);
@@ -219,6 +233,8 @@ fn emit_instruction(
                     BinOp::Div => bc.emit_op(OP_FDIV),
                     _ => bc.emit_op(binop_opcode(*op)),
                 }
+            } else if *is_uint {
+                bc.emit_op(uint_binop_opcode(*op));
             } else {
                 bc.emit_op(binop_opcode(*op));
             }
@@ -482,5 +498,29 @@ mod tests {
         // OP_CALL is followed by u16 func_idx + u8 n_args = 3 bytes
         let after_call = call_pos + 1 + 3;
         assert_ne!(code[after_call], OP_POP, "void call should not emit OP_POP");
+    }
+
+    #[test]
+    fn uint_arithmetic_uses_unsigned_opcodes() {
+        let bc = compile("fn f(a: uint, b: uint): uint\n  return a / b\nend");
+        assert!(has_opcode(&bc.code, OP_UDIV));
+
+        let bc = compile("fn f(a: uint, b: uint): uint\n  return a % b\nend");
+        assert!(has_opcode(&bc.code, OP_UMOD));
+
+        let bc = compile("fn f(a: uint, b: uint): bool\n  return a < b\nend");
+        assert!(has_opcode(&bc.code, OP_ULT));
+
+        let bc = compile("fn f(a: uint, b: uint): uint\n  return a >> b\nend");
+        assert!(has_opcode(&bc.code, OP_USHR));
+    }
+
+    #[test]
+    fn uint_conversions_reuse_fixed_opcodes() {
+        let bc = compile("fn f(a: fixed): uint\n  return ftou(a)\nend");
+        assert!(has_opcode(&bc.code, OP_FTOI));
+
+        let bc = compile("fn f(a: uint): fixed\n  return utof(a)\nend");
+        assert!(has_opcode(&bc.code, OP_ITOF));
     }
 }

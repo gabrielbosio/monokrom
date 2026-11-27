@@ -44,6 +44,7 @@ fn classify(token: &Token) -> CharStyle {
         | Token::Array
         | Token::Of
         | Token::Int
+        | Token::Uint
         | Token::Fixed
         | Token::Bool
         | Token::Str
@@ -53,7 +54,9 @@ fn classify(token: &Token) -> CharStyle {
         | Token::FixedMin
         | Token::FixedMax
         | Token::IntMin
-        | Token::IntMax => CharStyle::Keyword,
+        | Token::IntMax
+        | Token::UintMin
+        | Token::UintMax => CharStyle::Keyword,
 
         Token::LineComment | Token::BlockComment => CharStyle::Comment,
 
@@ -126,10 +129,21 @@ mod tests {
 
     #[test]
     fn type_keywords() {
-        let styles = highlight("int bool str");
+        let styles = highlight("int uint bool str");
         assert_eq!(styles[0], CharStyle::Keyword); // i
         assert_eq!(styles[3], CharStyle::Normal); // space
-        assert_eq!(styles[4], CharStyle::Keyword); // b
-        assert_eq!(styles[9], CharStyle::Keyword); // s
+        assert_eq!(styles[4], CharStyle::Keyword); // u
+        assert_eq!(styles[8], CharStyle::Normal); // space
+        assert_eq!(styles[9], CharStyle::Keyword); // b
+        assert_eq!(styles[13], CharStyle::Normal); // space
+        assert_eq!(styles[14], CharStyle::Keyword); // s
+    }
+
+    #[test]
+    fn uint_constants_are_keywords() {
+        for source in ["UINT_MIN", "UINT_MAX"] {
+            let styles = highlight(source);
+            assert!(styles.iter().all(|s| *s == CharStyle::Keyword));
+        }
     }
 }

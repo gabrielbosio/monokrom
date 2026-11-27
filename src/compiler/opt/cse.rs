@@ -14,6 +14,7 @@ enum CseKey {
         lhs: Value,
         rhs: Value,
         is_fixed: bool,
+        is_uint: bool,
     },
     UnaryOp {
         op: UnaryOp,
@@ -51,11 +52,13 @@ pub fn eliminate(func: &mut LirFunc) {
                     lhs,
                     rhs,
                     is_fixed,
+                    is_uint,
                 } => CseKey::BinOp {
                     op: *op,
                     lhs: *lhs,
                     rhs: *rhs,
                     is_fixed: *is_fixed,
+                    is_uint: *is_uint,
                 },
                 LirInst::UnaryOp { op, val } => CseKey::UnaryOp { op: *op, val: *val },
                 LirInst::GlobalAddr(addr) => CseKey::GlobalAddr(*addr),

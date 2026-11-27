@@ -16,6 +16,7 @@ pub enum LirInst {
         lhs: Value,
         rhs: Value,
         is_fixed: bool,
+        is_uint: bool,
     },
     UnaryOp {
         op: UnaryOp,

@@ -48,6 +48,7 @@ fn token_description(token: &lexer::Token) -> &str {
         Newline => "end of line",
         Ident(_) => "identifier",
         IntLit(_) => "number",
+        UintLit(_) => "number",
         FixedLit(_) => "number",
         StrLit(_) => "string",
         Fn => "'fn'",
@@ -70,6 +71,7 @@ fn token_description(token: &lexer::Token) -> &str {
         Array => "'array'",
         Of => "'of'",
         Int => "'int'",
+        Uint => "'uint'",
         Fixed => "'fixed'",
         Bool => "'bool'",
         Str => "'str'",
@@ -80,6 +82,8 @@ fn token_description(token: &lexer::Token) -> &str {
         FixedMax => "'FIXED_MAX'",
         IntMin => "'INT_MIN'",
         IntMax => "'INT_MAX'",
+        UintMin => "'UINT_MIN'",
+        UintMax => "'UINT_MAX'",
         Eq => "'=='",
         Neq => "'!='",
         Leq => "'<='",
@@ -115,6 +119,7 @@ fn simplify_expected(expected: &[String]) -> String {
     // Expression-start tokens in lalrpop grammar names
     const EXPR_TOKENS: &[&str] = &[
         "INT",
+        "UINT_LIT",
         "FIXED",
         "STRING",
         "IDENT",
@@ -131,6 +136,8 @@ fn simplify_expected(expected: &[String]) -> String {
         "\"FIXED_MAX\"",
         "\"INT_MIN\"",
         "\"INT_MAX\"",
+        "\"UINT_MIN\"",
+        "\"UINT_MAX\"",
     ];
 
     let expr_count = expected
@@ -162,7 +169,7 @@ fn simplify_expected(expected: &[String]) -> String {
 fn grammar_name_to_readable(name: &str) -> String {
     match name {
         "NL" => "end of line".to_string(),
-        "INT" | "FIXED" => "number".to_string(),
+        "INT" | "UINT_LIT" | "FIXED" => "number".to_string(),
         "STRING" => "string".to_string(),
         "IDENT" => "identifier".to_string(),
         s if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 => {
@@ -810,6 +817,55 @@ mod tests {
             panic!()
         };
         assert_eq!(f.params[0].ty, TypeExpr::Ref(Box::new(TypeExpr::Int)));
+    }
+
+    #[test]
+    fn uint_type_and_literals_parse() {
+        let m = p("fn f(x: uint): uint\n  return x + 1u\nend");
+        let TopLevel::Function(f) = &m.items[0] else {
+            panic!()
+        };
+        assert_eq!(f.params[0].ty, TypeExpr::Uint);
+        assert_eq!(f.ret_type, Some(TypeExpr::Uint));
+        let StmtKind::Return(Some(e)) = &f.body[0].kind else {
+            panic!()
+        };
+        let ExprKind::BinOp { rhs, .. } = &e.kind else {
+            panic!()
+        };
+        assert_eq!(rhs.kind, ExprKind::UintLit(1));
+    }
+
+    #[test]
+    fn uint_constants_parse() {
+        let m = p("a = UINT_MIN\nb = UINT_MAX");
+        let TopLevel::Global(a) = &m.items[0] else {
+            panic!()
+        };
+        let StmtKind::Assign { value, .. } = &a.kind else {
+            panic!()
+        };
+        assert_eq!(value.kind, ExprKind::UintLit(0));
+
+        let TopLevel::Global(b) = &m.items[1] else {
+            panic!()
+        };
+        let StmtKind::Assign { value, .. } = &b.kind else {
+            panic!()
+        };
+        assert_eq!(value.kind, ExprKind::UintLit(65535));
+    }
+
+    #[test]
+    fn array_of_uint_parses() {
+        let m = p("a: array[10] of uint");
+        let TopLevel::Global(s) = &m.items[0] else {
+            panic!()
+        };
+        let StmtKind::VarDecl { ty, .. } = &s.kind else {
+            panic!()
+        };
+        assert_eq!(*ty, TypeExpr::Array(Box::new(TypeExpr::Uint), 10));
     }
 
     #[test]

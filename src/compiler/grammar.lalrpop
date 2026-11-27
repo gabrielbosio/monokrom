@@ -28,6 +28,7 @@ extern {
         "array" => Token::Array,
         "of" => Token::Of,
         "int" => Token::Int,
+        "uint" => Token::Uint,
         "fixed" => Token::Fixed,
         "bool" => Token::Bool,
         "str" => Token::Str,
@@ -38,7 +39,10 @@ extern {
         "FIXED_MAX" => Token::FixedMax,
         "INT_MIN" => Token::IntMin,
         "INT_MAX" => Token::IntMax,
-        INT => Token::IntLit(<i16>),
+        "UINT_MIN" => Token::UintMin,
+        "UINT_MAX" => Token::UintMax,
+        INT => Token::IntLit(<i32>),
+        UINT_LIT => Token::UintLit(<i32>),
         FIXED => Token::FixedLit(<String>),
         STRING => Token::StrLit(<String>),
         IDENT => Token::Ident(<String>),
@@ -126,6 +130,7 @@ FieldDef: Field = {
 
 Type: TypeExpr = {
     "int" => TypeExpr::Int,
+    "uint" => TypeExpr::Uint,
     "fixed" => TypeExpr::Fixed,
     "bool" => TypeExpr::Bool,
     "str" => TypeExpr::Str,
@@ -315,6 +320,7 @@ PostfixExpr: Expr = {
 
 AtomExpr: Expr = {
     <l:@L> <n:INT> <r:@R> => Expr::new(ExprKind::IntLit(n), (l, r)),
+    <l:@L> <n:UINT_LIT> <r:@R> => Expr::new(ExprKind::UintLit(n), (l, r)),
     <l:@L> <f:FIXED> <r:@R> => Expr::new(ExprKind::FixedLit(f), (l, r)),
     <l:@L> "true" <r:@R> => Expr::new(ExprKind::BoolLit(true), (l, r)),
     <l:@L> "false" <r:@R> => Expr::new(ExprKind::BoolLit(false), (l, r)),
@@ -323,8 +329,10 @@ AtomExpr: Expr = {
     <l:@L> "E" <r:@R> => Expr::new(ExprKind::FixedLit("2.71828182".to_string()), (l, r)),
     <l:@L> "FIXED_MIN" <r:@R> => Expr::new(ExprKind::FixedRaw(i16::MIN), (l, r)),
     <l:@L> "FIXED_MAX" <r:@R> => Expr::new(ExprKind::FixedRaw(i16::MAX), (l, r)),
-    <l:@L> "INT_MIN" <r:@R> => Expr::new(ExprKind::IntLit(i16::MIN), (l, r)),
-    <l:@L> "INT_MAX" <r:@R> => Expr::new(ExprKind::IntLit(i16::MAX), (l, r)),
+    <l:@L> "INT_MIN" <r:@R> => Expr::new(ExprKind::IntLit(i16::MIN as i32), (l, r)),
+    <l:@L> "INT_MAX" <r:@R> => Expr::new(ExprKind::IntLit(i16::MAX as i32), (l, r)),
+    <l:@L> "UINT_MIN" <r:@R> => Expr::new(ExprKind::UintLit(0), (l, r)),
+    <l:@L> "UINT_MAX" <r:@R> => Expr::new(ExprKind::UintLit(u16::MAX as i32), (l, r)),
     <l:@L> <name:IDENT> <r:@R> => Expr::new(ExprKind::Ident(name), (l, r)),
     "(" <Expr> ")",
 };

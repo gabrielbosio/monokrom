@@ -354,6 +354,14 @@ impl Vm {
                 let a = self.pop()?;
                 self.push(a.wrapping_div(b))?;
             }
+            OP_UDIV => {
+                let b = self.pop()? as u16;
+                if b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
+                let a = self.pop()? as u16;
+                self.push((a / b) as i16)?;
+            }
             OP_MOD => {
                 let b = self.pop()?;
                 if b == 0 {
@@ -361,6 +369,14 @@ impl Vm {
                 }
                 let a = self.pop()?;
                 self.push(a.wrapping_rem(b))?;
+            }
+            OP_UMOD => {
+                let b = self.pop()? as u16;
+                if b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
+                let a = self.pop()? as u16;
+                self.push((a % b) as i16)?;
             }
             OP_NEG => {
                 let a = self.pop()?;
@@ -381,6 +397,10 @@ impl Vm {
             OP_GT => binop!(|a: i16, b| if a > b { 1 } else { 0 }),
             OP_LEQ => binop!(|a: i16, b| if a <= b { 1 } else { 0 }),
             OP_GEQ => binop!(|a: i16, b| if a >= b { 1 } else { 0 }),
+            OP_ULT => binop!(|a: i16, b| if (a as u16) < (b as u16) { 1 } else { 0 }),
+            OP_UGT => binop!(|a: i16, b| if (a as u16) > (b as u16) { 1 } else { 0 }),
+            OP_ULEQ => binop!(|a: i16, b| if (a as u16) <= (b as u16) { 1 } else { 0 }),
+            OP_UGEQ => binop!(|a: i16, b| if (a as u16) >= (b as u16) { 1 } else { 0 }),
             OP_AND => binop!(|a: i16, b| if a != 0 && b != 0 { 1 } else { 0 }),
             OP_OR => binop!(|a: i16, b| if a != 0 || b != 0 { 1 } else { 0 }),
             OP_NOT => {
@@ -396,6 +416,11 @@ impl Vm {
             }
             OP_SHL => binop!(|a: i16, b| a.wrapping_shl(b as u32)),
             OP_SHR => binop!(|a: i16, b| a.wrapping_shr(b as u32)),
+            OP_USHR => {
+                let b = self.pop()? as u16 as u32;
+                let a = self.pop()? as u16;
+                self.push(a.wrapping_shr(b) as i16)?;
+            }
             OP_LOAD1 => {
                 let addr = self.pop()? as u16 as usize;
                 if addr >= MEMORY_SIZE {
@@ -573,6 +598,13 @@ impl Vm {
                 let val = self.pop()?;
                 self.fb_print(&format!("{val}"), x as i32, y as i32, col as u8);
             }
+            OP_PRINTU => {
+                let col = self.pop()?;
+                let y = self.pop()?;
+                let x = self.pop()?;
+                let val = self.pop()? as u16;
+                self.fb_print(&format!("{val}"), x as i32, y as i32, col as u8);
+            }
             OP_BTN => {
                 let n = self.pop()? as u8;
                 let pressed = (self.buttons >> (n & 7)) & 1;
@@ -630,8 +662,14 @@ impl Vm {
             }
             OP_MIN => binop!(i16::min),
             OP_MAX => binop!(i16::max),
+            OP_UMIN => binop!(|a: i16, b: i16| if (a as u16) < (b as u16) { a } else { b }),
+            OP_UMAX => binop!(|a: i16, b: i16| if (a as u16) > (b as u16) { a } else { b }),
             OP_TRACEI => {
                 let val = self.pop()?;
+                self.trace_output.push(format!("{val}"));
+            }
+            OP_TRACEU => {
+                let val = self.pop()? as u16;
                 self.trace_output.push(format!("{val}"));
             }
             OP_TRACES => {
@@ -689,6 +727,7 @@ impl Vm {
                 let x = self.pop()?;
                 self.push(x << FP_SHIFT)?;
             }
+            OP_ITOU | OP_UTOI => {}
             OP_TRACEF => {
                 let val = self.pop()?;
                 self.trace_output.push(format_fixed(val));
@@ -1005,6 +1044,272 @@ mod tests {
         let bc = make_bc(vec![OP_PUSH1, OP_PUSH0, OP_DIV], 0);
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         assert!(matches!(vm.run_until_flip(), Err(VmError::DivisionByZero)));
+    }
+
+    #[test]
+    fn uint_division_and_modulo() {
+        let bc = make_bc(
+            vec![
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_PUSH_I8,
+                2,
+                OP_UDIV,
+                OP_STORE_LOCAL,
+                0,
+                0,
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_PUSH_I8,
+                10,
+                OP_UMOD,
+                OP_STORE_LOCAL,
+                1,
+                0,
+                OP_HALT,
+            ],
+            2,
+        );
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(local(&vm, 0), 32767);
+        assert_eq!(local(&vm, 1), 5);
+    }
+
+    #[test]
+    fn uint_division_by_zero() {
+        for op in [OP_UDIV, OP_UMOD] {
+            let bc = make_bc(vec![OP_PUSH1, OP_PUSH0, op], 0);
+            let mut vm = Vm::new(&bc, 0.0).unwrap();
+            assert!(matches!(vm.run_until_flip(), Err(VmError::DivisionByZero)));
+        }
+    }
+
+    #[test]
+    fn uint_comparisons() {
+        let bc = make_bc(
+            vec![
+                OP_PUSH0,
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_ULT,
+                OP_STORE_LOCAL,
+                0,
+                0,
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_PUSH0,
+                OP_UGT,
+                OP_STORE_LOCAL,
+                1,
+                0,
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_ULEQ,
+                OP_STORE_LOCAL,
+                2,
+                0,
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_PUSH0,
+                OP_UGEQ,
+                OP_STORE_LOCAL,
+                3,
+                0,
+                OP_HALT,
+            ],
+            4,
+        );
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(local(&vm, 0), 1);
+        assert_eq!(local(&vm, 1), 1);
+        assert_eq!(local(&vm, 2), 1);
+        assert_eq!(local(&vm, 3), 1);
+    }
+
+    #[test]
+    fn uint_logical_shift_right() {
+        let bc = make_bc(
+            vec![
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_PUSH1,
+                OP_USHR,
+                OP_STORE_LOCAL,
+                0,
+                0,
+                OP_HALT,
+            ],
+            1,
+        );
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(local(&vm, 0), 32767);
+    }
+
+    #[test]
+    fn uint_min_and_max() {
+        let bc = make_bc(
+            vec![
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_PUSH1,
+                OP_UMIN,
+                OP_STORE_LOCAL,
+                0,
+                0,
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_PUSH1,
+                OP_UMAX,
+                OP_STORE_LOCAL,
+                1,
+                0,
+                OP_HALT,
+            ],
+            2,
+        );
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(local(&vm, 0), 1);
+        assert_eq!(local(&vm, 1), -1);
+    }
+
+    #[test]
+    fn uint_conversions_are_bit_reinterpretations() {
+        let bc = make_bc(
+            vec![
+                OP_PUSH_I16,
+                0xFF,
+                0xFF,
+                OP_ITOU,
+                OP_STORE_LOCAL,
+                0,
+                0,
+                OP_PUSH_I8,
+                0xFF,
+                OP_UTOI,
+                OP_STORE_LOCAL,
+                1,
+                0,
+                OP_HALT,
+            ],
+            2,
+        );
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(local(&vm, 0), -1);
+        assert_eq!(local(&vm, 1), -1);
+    }
+
+    #[test]
+    fn traceu_formats_unsigned() {
+        let bc = make_bc(vec![OP_PUSH_I16, 0xFF, 0xFF, OP_TRACEU, OP_HALT], 0);
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(vm.trace_output, vec!["65535".to_string()]);
+    }
+
+    #[test]
+    fn fixed_uint_conversions() {
+        let src = "fn main()\n  traceu(ftou(1.5))\n  traceu(ftou(-1.0))\n  traceu(ftou(FIXED_MIN))\n  tracef(utof(65535u))\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(
+            vm.trace_output,
+            vec![
+                "1".to_string(),
+                "65535".to_string(),
+                "65408".to_string(),
+                "-1.00".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn inclusive_ranges_terminate_at_integer_maximums() {
+        let src = "fn main()\n  n = 0\n  for i in 65533u..=UINT_MAX\n    n = n + 1\n  end\n  for j in 32765..=INT_MAX\n    n = n + 1\n  end\n  tracei(n)\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["6".to_string()]);
+    }
+
+    #[test]
+    fn inclusive_uint_range_handles_continue_at_max() {
+        let src = "fn main()\n  n = 0\n  for i in 65534u..=UINT_MAX\n    n = n + 1\n    continue\n  end\n  tracei(n)\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["2".to_string()]);
+    }
+
+    #[test]
+    fn uint_zero_initialization() {
+        let src = "fn main()\n  x: uint\n  traceu(x)\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["0".to_string()]);
+    }
+
+    #[test]
+    fn uint_refs_structs_and_globals() {
+        let src = "struct S\n  addr: uint\nend\ng: uint = 65535u\nfn inc(x: ref uint)\n  x = x + 1u\nend\nfn main()\n  a: uint = 65534u\n  inc(ref a)\n  traceu(a)\n  s: S\n  s.addr = 65535u\n  traceu(s.addr)\n  traceu(g)\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(
+            vm.trace_output,
+            vec![
+                "65535".to_string(),
+                "65535".to_string(),
+                "65535".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn uint_array_elements() {
+        let src = "a: array[2] of uint\nfn main()\n  a[0] = 65535u\n  traceu(a[0])\n  a[1] = a[0] - 1u\n  traceu(a[1])\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(
+            vm.trace_output,
+            vec!["65535".to_string(), "65534".to_string()]
+        );
+    }
+
+    #[test]
+    fn uint_function_params_and_returns() {
+        let src =
+            "fn id(x: uint): uint\n  return x\nend\nfn main()\n  traceu(id(65535u))\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["65535".to_string()]);
     }
 
     #[test]

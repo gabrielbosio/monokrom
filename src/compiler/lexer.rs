@@ -60,10 +60,16 @@ pub enum Token {
     IntMin,
     #[token("INT_MAX")]
     IntMax,
+    #[token("UINT_MIN")]
+    UintMin,
+    #[token("UINT_MAX")]
+    UintMax,
 
     // Type keywords
     #[token("int")]
     Int,
+    #[token("uint")]
+    Uint,
     #[token("fixed")]
     Fixed,
     #[token("bool")]
@@ -74,11 +80,29 @@ pub enum Token {
     Void,
 
     // Literals
-    #[regex(r"0[xX][0-9a-fA-F]+", |lex| i16::from_str_radix(&lex.slice()[2..], 16).ok())]
-    #[regex(r"0[bB][01]+", |lex| i16::from_str_radix(&lex.slice()[2..], 2).ok())]
-    #[regex(r"0[oO][0-7]+", |lex| i16::from_str_radix(&lex.slice()[2..], 8).ok())]
-    #[regex(r"[0-9]+", |lex| lex.slice().parse::<i16>().ok())]
-    IntLit(i16),
+    #[regex(r"0[xX][0-9a-fA-F]+", |lex| i32::from_str_radix(&lex.slice()[2..], 16).ok())]
+    #[regex(r"0[bB][01]+", |lex| i32::from_str_radix(&lex.slice()[2..], 2).ok())]
+    #[regex(r"0[oO][0-7]+", |lex| i32::from_str_radix(&lex.slice()[2..], 8).ok())]
+    #[regex(r"[0-9]+", |lex| lex.slice().parse::<i32>().ok())]
+    IntLit(i32),
+
+    #[regex(r"0[xX][0-9a-fA-F]+u", |lex| {
+        let s = lex.slice();
+        i32::from_str_radix(&s[2..s.len() - 1], 16).ok()
+    })]
+    #[regex(r"0[bB][01]+u", |lex| {
+        let s = lex.slice();
+        i32::from_str_radix(&s[2..s.len() - 1], 2).ok()
+    })]
+    #[regex(r"0[oO][0-7]+u", |lex| {
+        let s = lex.slice();
+        i32::from_str_radix(&s[2..s.len() - 1], 8).ok()
+    })]
+    #[regex(r"[0-9]+u", |lex| {
+        let s = lex.slice();
+        s[..s.len() - 1].parse::<i32>().ok()
+    })]
+    UintLit(i32),
 
     #[regex(r"[0-9]+\.[0-9]+", |lex| Some(lex.slice().to_string()))]
     FixedLit(String),
@@ -296,9 +320,10 @@ mod tests {
     #[test]
     fn type_keywords() {
         assert_eq!(
-            tokens("int fixed bool str void"),
+            tokens("int uint fixed bool str void"),
             vec![
                 Token::Int,
+                Token::Uint,
                 Token::Fixed,
                 Token::Bool,
                 Token::Str,
@@ -335,6 +360,18 @@ mod tests {
         assert_eq!(tokens("0"), vec![Token::IntLit(0)]);
         assert_eq!(tokens("42"), vec![Token::IntLit(42)]);
         assert_eq!(tokens("32767"), vec![Token::IntLit(32767)]);
+        assert_eq!(tokens("40000"), vec![Token::IntLit(40000)]);
+    }
+
+    #[test]
+    fn uint_literals() {
+        assert_eq!(tokens("0u"), vec![Token::UintLit(0)]);
+        assert_eq!(tokens("40000u"), vec![Token::UintLit(40000)]);
+        assert_eq!(tokens("65535u"), vec![Token::UintLit(65535)]);
+        assert_eq!(tokens("0xFFu"), vec![Token::UintLit(255)]);
+        assert_eq!(tokens("0xFFFFu"), vec![Token::UintLit(65535)]);
+        assert_eq!(tokens("0b1010u"), vec![Token::UintLit(10)]);
+        assert_eq!(tokens("0o17u"), vec![Token::UintLit(15)]);
     }
 
     #[test]
@@ -567,24 +604,17 @@ mod tests {
     }
 
     #[test]
-    fn overflow_hex_skipped() {
-        assert!(tokens("0xFFFF").is_empty());
+    fn wide_literals_are_tokenized_for_type_checking() {
+        assert_eq!(tokens("0xFFFF"), vec![Token::IntLit(65535)]);
+        assert_eq!(tokens("0b1000000000000000"), vec![Token::IntLit(32768)]);
+        assert_eq!(tokens("0o200000"), vec![Token::IntLit(65536)]);
+        assert_eq!(tokens("99999"), vec![Token::IntLit(99999)]);
     }
 
     #[test]
-    fn overflow_bin_skipped() {
-        assert!(tokens("0b1000000000000000").is_empty());
-    }
-
-    #[test]
-    fn overflow_oct_skipped() {
-        assert!(tokens("0o200000").is_empty());
-    }
-
-    #[test]
-    fn overflow_int_skipped() {
-        let toks = tokens("99999");
-        assert!(toks.is_empty());
+    fn wide_uint_literals_are_tokenized_for_type_checking() {
+        assert_eq!(tokens("65536u"), vec![Token::UintLit(65536)]);
+        assert_eq!(tokens("99999u"), vec![Token::UintLit(99999)]);
     }
 
     #[test]

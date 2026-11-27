@@ -273,7 +273,12 @@ impl<'a> LowerCtx<'a> {
     fn is_scalar(&self, ty: &HirType) -> bool {
         matches!(
             ty,
-            HirType::Int | HirType::Fixed | HirType::Bool | HirType::Str | HirType::Ref(_)
+            HirType::Int
+                | HirType::Uint
+                | HirType::Fixed
+                | HirType::Bool
+                | HirType::Str
+                | HirType::Ref(_)
         )
     }
 
@@ -409,6 +414,7 @@ impl<'a> LowerCtx<'a> {
     fn lower_expr(&mut self, expr: &HirExpr) -> Value {
         match &expr.kind {
             HirExprKind::IntLit(n) => self.emit(LirInst::Const(*n)),
+            HirExprKind::UintLit(n) => self.emit(LirInst::Const(*n as i16)),
             HirExprKind::FixedLit(n) => self.emit(LirInst::Const(*n)),
             HirExprKind::BoolLit(b) => self.emit(LirInst::ConstBool(*b)),
             HirExprKind::StrLit(idx) => self.emit(LirInst::Const(*idx as i16)),
@@ -445,11 +451,13 @@ impl<'a> LowerCtx<'a> {
             HirExprKind::BinOp { op, lhs, rhs } => {
                 let l = self.lower_expr(lhs);
                 let r = self.lower_expr(rhs);
+                let operand_ty = deref_type(&lhs.ty);
                 self.emit(LirInst::BinOp {
                     op: *op,
                     lhs: l,
                     rhs: r,
-                    is_fixed: lhs.ty == HirType::Fixed,
+                    is_fixed: *operand_ty == HirType::Fixed,
+                    is_uint: *operand_ty == HirType::Uint,
                 })
             }
 
@@ -499,6 +507,7 @@ impl<'a> LowerCtx<'a> {
                     lhs: base_addr,
                     rhs: off,
                     is_fixed: false,
+                    is_uint: false,
                 });
                 if self.is_scalar(&expr.ty) {
                     let size = self.type_size(&expr.ty) as u8;
@@ -595,6 +604,7 @@ impl<'a> LowerCtx<'a> {
                 lhs: src,
                 rhs: off,
                 is_fixed: false,
+                is_uint: false,
             });
             let w = self.emit(LirInst::Load { addr: sa, size: 2 });
             let da = self.emit(LirInst::BinOp {
@@ -602,6 +612,7 @@ impl<'a> LowerCtx<'a> {
                 lhs: dst,
                 rhs: off,
                 is_fixed: false,
+                is_uint: false,
             });
             self.emit(LirInst::Store {
                 addr: da,
@@ -617,6 +628,7 @@ impl<'a> LowerCtx<'a> {
                 lhs: src,
                 rhs: off,
                 is_fixed: false,
+                is_uint: false,
             });
             let w = self.emit(LirInst::Load { addr: sa, size: 1 });
             let da = self.emit(LirInst::BinOp {
@@ -624,6 +636,7 @@ impl<'a> LowerCtx<'a> {
                 lhs: dst,
                 rhs: off,
                 is_fixed: false,
+                is_uint: false,
             });
             self.emit(LirInst::Store {
                 addr: da,
@@ -654,6 +667,7 @@ impl<'a> LowerCtx<'a> {
                     lhs: base_addr,
                     rhs: off,
                     is_fixed: false,
+                    is_uint: false,
                 })
             }
             _ => self.lower_expr(expr),
@@ -670,12 +684,14 @@ impl<'a> LowerCtx<'a> {
             lhs: idx,
             rhs: size_val,
             is_fixed: false,
+            is_uint: false,
         });
         self.emit(LirInst::BinOp {
             op: BinOp::Add,
             lhs: base_addr,
             rhs: offset,
             is_fixed: false,
+            is_uint: false,
         })
     }
 
@@ -786,12 +802,13 @@ impl<'a> LowerCtx<'a> {
             HirStmt::ForRange {
                 var,
                 var_name: _,
+                var_ty,
                 start,
                 end,
                 inclusive,
                 body,
             } => {
-                self.lower_for_range(*var, start, end, *inclusive, body);
+                self.lower_for_range(*var, var_ty, start, end, *inclusive, body);
             }
 
             HirStmt::ForIn {
@@ -1000,17 +1017,18 @@ impl<'a> LowerCtx<'a> {
     fn lower_for_range(
         &mut self,
         var: LocalId,
+        var_ty: &HirType,
         start: &HirExpr,
         end: &HirExpr,
         inclusive: bool,
         body: &[HirStmt],
     ) {
-        let int_ty = HirType::Int;
+        let is_uint = *var_ty == HirType::Uint;
 
         // Init counter
         let start_val = self.lower_expr(start);
         let end_val = self.lower_expr(end);
-        self.write_local(var, &int_ty, start_val);
+        self.write_local(var, var_ty, start_val);
 
         let header = self.fresh_block();
         let body_block = self.fresh_block();
@@ -1022,13 +1040,14 @@ impl<'a> LowerCtx<'a> {
 
         // Header: check condition
         self.start_block(header);
-        let counter = self.read_local(var, &int_ty);
+        let counter = self.read_local(var, var_ty);
         let cmp_op = if inclusive { BinOp::Leq } else { BinOp::Lt };
         let cond = self.emit(LirInst::BinOp {
             op: cmp_op,
             lhs: counter,
             rhs: end_val,
             is_fixed: false,
+            is_uint,
         });
         let cur = self.current_block;
         self.add_predecessor(body_block, cur);
@@ -1056,20 +1075,46 @@ impl<'a> LowerCtx<'a> {
             self.finish_block(Terminator::Jump(latch));
         }
 
-        // Latch: increment counter
+        // Latch. Inclusive loops must stop before incrementing at the upper
+        // bound, otherwise the counter wraps and the loop never terminates.
         self.seal_block(latch);
         self.start_block(latch);
-        let cur_counter = self.read_local(var, &int_ty);
+        let increment = if inclusive {
+            let cur_counter = self.read_local(var, var_ty);
+            let at_end = self.emit(LirInst::BinOp {
+                op: BinOp::Eq,
+                lhs: cur_counter,
+                rhs: end_val,
+                is_fixed: false,
+                is_uint,
+            });
+            let increment = self.fresh_block();
+            let cur = self.current_block;
+            self.add_predecessor(exit, cur);
+            self.add_predecessor(increment, cur);
+            self.finish_block(Terminator::Branch {
+                cond: at_end,
+                then_block: exit,
+                else_block: increment,
+            });
+            self.sealed.insert(increment);
+            self.start_block(increment);
+            increment
+        } else {
+            self.current_block
+        };
+
+        let cur_counter = self.read_local(var, var_ty);
         let one = self.emit(LirInst::Const(1));
         let next = self.emit(LirInst::BinOp {
             op: BinOp::Add,
             lhs: cur_counter,
             rhs: one,
             is_fixed: false,
+            is_uint,
         });
-        self.write_local(var, &int_ty, next);
-        let block = self.current_block;
-        self.add_predecessor(header, block);
+        self.write_local(var, var_ty, next);
+        self.add_predecessor(header, increment);
         self.finish_block(Terminator::Jump(header));
 
         self.seal_block(header);
@@ -1123,6 +1168,7 @@ impl<'a> LowerCtx<'a> {
             lhs: idx,
             rhs: count_val,
             is_fixed: false,
+            is_uint: false,
         });
         let cur = self.current_block;
         self.add_predecessor(body_block, cur);
@@ -1147,12 +1193,14 @@ impl<'a> LowerCtx<'a> {
                 lhs: cur_idx,
                 rhs: size_val,
                 is_fixed: false,
+                is_uint: false,
             });
             let elem_addr = self.emit(LirInst::BinOp {
                 op: BinOp::Add,
                 lhs: base_addr,
                 rhs: offset,
                 is_fixed: false,
+                is_uint: false,
             });
             if elem_is_ref {
                 let bind_ty = HirType::Ref(Box::new(elem_ty.clone()));
@@ -1194,6 +1242,7 @@ impl<'a> LowerCtx<'a> {
             lhs: cur_idx,
             rhs: one,
             is_fixed: false,
+            is_uint: false,
         });
         self.write_binding(index_key, &int_ty, next_idx);
         let block = self.current_block;

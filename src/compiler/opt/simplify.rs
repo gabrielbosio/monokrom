@@ -26,6 +26,7 @@ pub fn simplify(func: &mut LirFunc) {
                     lhs,
                     rhs,
                     is_fixed,
+                    is_uint,
                 } => {
                     let lhs = resolve(&replace, lhs);
                     let rhs = resolve(&replace, rhs);
@@ -36,7 +37,7 @@ pub fn simplify(func: &mut LirFunc) {
                     let r_bool = bools.get(&rhs).copied();
 
                     if let (Some(l), Some(r)) = (l_const, r_const) {
-                        if let Some(result) = eval_binop(op, l, r, is_fixed) {
+                        if let Some(result) = eval_binop(op, l, r, is_fixed, is_uint) {
                             if is_comparison(op) || is_logical(op) {
                                 let b = result != 0;
                                 *inst = LirInst::ConstBool(b);
@@ -144,7 +145,10 @@ fn is_logical(op: BinOp) -> bool {
     matches!(op, BinOp::And | BinOp::Or)
 }
 
-fn eval_binop(op: BinOp, l: i16, r: i16, is_fixed: bool) -> Option<i16> {
+fn eval_binop(op: BinOp, l: i16, r: i16, is_fixed: bool, is_uint: bool) -> Option<i16> {
+    if is_uint {
+        return eval_uint_binop(op, l, r);
+    }
     Some(match op {
         BinOp::Add => l.wrapping_add(r),
         BinOp::Sub => l.wrapping_sub(r),
@@ -184,6 +188,41 @@ fn eval_binop(op: BinOp, l: i16, r: i16, is_fixed: bool) -> Option<i16> {
         BinOp::BitXor => l ^ r,
         BinOp::Shl => l.wrapping_shl(r as u32),
         BinOp::Shr => l.wrapping_shr(r as u32),
+    })
+}
+
+fn eval_uint_binop(op: BinOp, l: i16, r: i16) -> Option<i16> {
+    let l = l as u16;
+    let r = r as u16;
+    Some(match op {
+        BinOp::Add => l.wrapping_add(r) as i16,
+        BinOp::Sub => l.wrapping_sub(r) as i16,
+        BinOp::Mul => l.wrapping_mul(r) as i16,
+        BinOp::Div => {
+            if r == 0 {
+                return None;
+            }
+            (l / r) as i16
+        }
+        BinOp::Mod => {
+            if r == 0 {
+                return None;
+            }
+            (l % r) as i16
+        }
+        BinOp::Eq => (l == r) as i16,
+        BinOp::Neq => (l != r) as i16,
+        BinOp::Lt => (l < r) as i16,
+        BinOp::Gt => (l > r) as i16,
+        BinOp::Leq => (l <= r) as i16,
+        BinOp::Geq => (l >= r) as i16,
+        BinOp::And => ((l != 0) && (r != 0)) as i16,
+        BinOp::Or => ((l != 0) || (r != 0)) as i16,
+        BinOp::BitAnd => (l & r) as i16,
+        BinOp::BitOr => (l | r) as i16,
+        BinOp::BitXor => (l ^ r) as i16,
+        BinOp::Shl => l.wrapping_shl(r as u32) as i16,
+        BinOp::Shr => l.wrapping_shr(r as u32) as i16,
     })
 }
 
@@ -360,5 +399,29 @@ mod tests {
         let m = optimized_lir("fn f(): int\n  return 1 / 0\nend");
         let f = find_func(&m, "f");
         assert!(has_inst(f, |i| matches!(i, LirInst::BinOp { .. })));
+    }
+
+    #[test]
+    fn fold_uint_division() {
+        let m = optimized_lir("fn f(): uint\n  return 65535u / 2u\nend");
+        let f = find_func(&m, "f");
+        assert!(has_inst(f, |i| matches!(i, LirInst::Const(32767))));
+        assert!(!has_inst(f, |i| matches!(i, LirInst::BinOp { .. })));
+    }
+
+    #[test]
+    fn fold_uint_comparison_unsigned() {
+        let m = optimized_lir("fn f(): bool\n  return 0u < 65535u\nend");
+        let f = find_func(&m, "f");
+        assert!(has_inst(f, |i| matches!(i, LirInst::ConstBool(true))));
+        assert!(!has_inst(f, |i| matches!(i, LirInst::BinOp { .. })));
+    }
+
+    #[test]
+    fn fold_uint_logical_shift() {
+        let m = optimized_lir("fn f(): uint\n  return 65535u >> 1u\nend");
+        let f = find_func(&m, "f");
+        assert!(has_inst(f, |i| matches!(i, LirInst::Const(32767))));
+        assert!(!has_inst(f, |i| matches!(i, LirInst::BinOp { .. })));
     }
 }

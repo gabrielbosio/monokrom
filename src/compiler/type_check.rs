@@ -78,6 +78,7 @@ impl TypeCheckCtx {
             ("palt", Palt, vec![Int], Void),
             ("prints", Prints, vec![Str, Int, Int, Int], Void),
             ("printi", Printi, vec![Int, Int, Int, Int], Void),
+            ("printu", Printu, vec![Uint, Int, Int, Int], Void),
             ("btn", Btn, vec![Int], Bool),
             ("btnp", Btnp, vec![Int], Bool),
             ("sfx", Sfx, vec![Int, Int], Void),
@@ -89,8 +90,11 @@ impl TypeCheckCtx {
             ("abs", Abs, vec![Int], Int),
             ("min", Min, vec![Int, Int], Int),
             ("max", Max, vec![Int, Int], Int),
+            ("minu", Minu, vec![Uint, Uint], Uint),
+            ("maxu", Maxu, vec![Uint, Uint], Uint),
             ("flip", Flip, vec![], Void),
             ("tracei", Tracei, vec![Int], Void),
+            ("traceu", Traceu, vec![Uint], Void),
             ("traces", Traces, vec![Str], Void),
             ("time", Time, vec![], Int),
             ("rnd", Rnd, vec![Int], Int),
@@ -100,6 +104,10 @@ impl TypeCheckCtx {
             ("atan2", Atan2, vec![Fixed, Fixed], Fixed),
             ("ftoi", Ftoi, vec![Fixed], Int),
             ("itof", Itof, vec![Int], Fixed),
+            ("ftou", Ftou, vec![Fixed], Uint),
+            ("utof", Utof, vec![Uint], Fixed),
+            ("itou", Itou, vec![Int], Uint),
+            ("utoi", Utoi, vec![Uint], Int),
             ("tracef", Tracef, vec![Fixed], Void),
             ("printf", Printf, vec![Fixed, Int, Int, Int], Void),
             ("mget", Mget, vec![Int, Int], Int),
@@ -166,6 +174,7 @@ impl TypeCheckCtx {
     fn resolve_type(&mut self, ty: &TypeExpr) -> HirType {
         match ty {
             TypeExpr::Int => HirType::Int,
+            TypeExpr::Uint => HirType::Uint,
             TypeExpr::Fixed => HirType::Fixed,
             TypeExpr::Bool => HirType::Bool,
             TypeExpr::Str => HirType::Str,
@@ -175,7 +184,15 @@ impl TypeCheckCtx {
                 if matches!(&elem_ty, HirType::Ref(_)) {
                     self.error("array element type cannot be ref".to_string());
                 }
-                HirType::Array(Box::new(elem_ty), *size)
+                if *size < 0 || *size > i16::MAX as i32 {
+                    self.error(format!(
+                        "array size out of range: {size} (max {})",
+                        i16::MAX
+                    ));
+                    HirType::Array(Box::new(elem_ty), 0)
+                } else {
+                    HirType::Array(Box::new(elem_ty), *size as i16)
+                }
             }
             TypeExpr::Ref(inner) => {
                 let inner_ty = self.resolve_type(inner);
@@ -220,10 +237,44 @@ impl TypeCheckCtx {
     fn check_expr(&mut self, expr: &Expr) -> HirExpr {
         let span = expr.span;
         match &expr.kind {
-            ExprKind::IntLit(n) => HirExpr {
-                kind: HirExprKind::IntLit(*n),
-                ty: HirType::Int,
-            },
+            ExprKind::IntLit(n) => {
+                if *n < i16::MIN as i32 || *n > i16::MAX as i32 {
+                    self.error_at(
+                        span,
+                        format!(
+                            "integer literal out of range: {n} (range {} to {})",
+                            i16::MIN,
+                            i16::MAX
+                        ),
+                    );
+                    HirExpr {
+                        kind: HirExprKind::IntLit(0),
+                        ty: HirType::Int,
+                    }
+                } else {
+                    HirExpr {
+                        kind: HirExprKind::IntLit(*n as i16),
+                        ty: HirType::Int,
+                    }
+                }
+            }
+            ExprKind::UintLit(n) => {
+                if *n < 0 || *n > u16::MAX as i32 {
+                    self.error_at(
+                        span,
+                        format!("uint literal out of range: {n} (range 0 to {})", u16::MAX),
+                    );
+                    HirExpr {
+                        kind: HirExprKind::UintLit(0),
+                        ty: HirType::Uint,
+                    }
+                } else {
+                    HirExpr {
+                        kind: HirExprKind::UintLit(*n as u16),
+                        ty: HirType::Uint,
+                    }
+                }
+            }
             ExprKind::FixedLit(s) => {
                 let val = parse_fixed(s).unwrap_or_else(|| {
                     self.error_at(
@@ -323,25 +374,36 @@ impl TypeCheckCtx {
         );
 
         if is_bitwise {
-            if *lhs_ty != HirType::Int {
+            if *lhs_ty != HirType::Int && *lhs_ty != HirType::Uint {
                 self.error_at(
                     span,
-                    format!("bitwise operation requires int, got {}", lhs_hir.ty),
+                    format!("bitwise operation requires int or uint, got {}", lhs_hir.ty),
                 );
             }
-            if *rhs_ty != HirType::Int {
+            if *rhs_ty != HirType::Int && *rhs_ty != HirType::Uint {
                 self.error_at(
                     span,
-                    format!("bitwise operation requires int, got {}", rhs_hir.ty),
+                    format!("bitwise operation requires int or uint, got {}", rhs_hir.ty),
                 );
             }
+            if lhs_ty != rhs_ty {
+                self.error_at(
+                    span,
+                    format!("type mismatch: {} vs {}", lhs_hir.ty, rhs_hir.ty),
+                );
+            }
+            let result_ty = if *lhs_ty == HirType::Uint {
+                HirType::Uint
+            } else {
+                HirType::Int
+            };
             HirExpr {
                 kind: HirExprKind::BinOp {
                     op,
                     lhs: Box::new(lhs_hir),
                     rhs: Box::new(rhs_hir),
                 },
-                ty: HirType::Int,
+                ty: result_ty,
             }
         } else if is_logical {
             if *lhs_ty != HirType::Bool {
@@ -366,7 +428,11 @@ impl TypeCheckCtx {
                 );
             }
             let is_arithmetic = !is_comparison;
-            if is_arithmetic && *lhs_ty != HirType::Int && *lhs_ty != HirType::Fixed {
+            if is_arithmetic
+                && *lhs_ty != HirType::Int
+                && *lhs_ty != HirType::Uint
+                && *lhs_ty != HirType::Fixed
+            {
                 self.error_at(span, format!("arithmetic on {}", lhs_hir.ty));
             }
             let result_ty = if is_comparison {
@@ -415,15 +481,16 @@ impl TypeCheckCtx {
                 }
             }
             UnaryOp::BitNot => {
-                if *inner_ty != HirType::Int {
-                    self.error_at(span, format!("'~' requires int, got {}", inner.ty));
+                if *inner_ty != HirType::Int && *inner_ty != HirType::Uint {
+                    self.error_at(span, format!("'~' requires int or uint, got {}", inner.ty));
                 }
+                let ty = inner_ty.clone();
                 HirExpr {
                     kind: HirExprKind::UnaryOp {
                         op,
                         expr: Box::new(inner),
                     },
-                    ty: HirType::Int,
+                    ty,
                 }
             }
         }
@@ -797,20 +864,31 @@ impl TypeCheckCtx {
             } => {
                 let hir_start = self.check_expr(start);
                 let hir_end = self.check_expr(end);
-                if !type_matches(&hir_start.ty, &HirType::Int) {
-                    self.error_at(
-                        start.span,
-                        format!("for: start must be int, got {}", hir_start.ty),
-                    );
-                }
-                if !type_matches(&hir_end.ty, &HirType::Int) {
-                    self.error_at(
-                        end.span,
-                        format!("for: end must be int, got {}", hir_end.ty),
-                    );
-                }
+                let start_ty = deref_type(&hir_start.ty).clone();
+                let end_ty = deref_type(&hir_end.ty).clone();
+                let var_ty = if start_ty == HirType::Int && end_ty == HirType::Int {
+                    HirType::Int
+                } else if start_ty == HirType::Uint && end_ty == HirType::Uint {
+                    HirType::Uint
+                } else {
+                    if start_ty != end_ty {
+                        self.error_at(
+                            span,
+                            format!(
+                                "for: start and end must have the same type, got {} and {}",
+                                start_ty, end_ty
+                            ),
+                        );
+                    } else {
+                        self.error_at(
+                            span,
+                            format!("for: range bounds must be int or uint, got {start_ty}"),
+                        );
+                    }
+                    HirType::Int
+                };
                 self.push_scope();
-                let var_id = self.declare_local(var, HirType::Int, Some(span));
+                let var_id = self.declare_local(var, var_ty.clone(), Some(span));
                 self.push_scope();
                 let hir_body = self.check_stmts(body);
                 self.pop_scope();
@@ -818,6 +896,7 @@ impl TypeCheckCtx {
                 HirStmt::ForRange {
                     var: var_id,
                     var_name: var.clone(),
+                    var_ty,
                     start: hir_start,
                     end: hir_end,
                     inclusive: *inclusive,
@@ -1109,13 +1188,14 @@ fn collect_stmt_bindings(
             HirStmt::ForRange {
                 var,
                 var_name,
+                var_ty,
                 body,
                 ..
             } => {
                 locals.push(HirLocal {
                     id: *var,
                     name: var_name.clone(),
-                    ty: HirType::Int,
+                    ty: var_ty.clone(),
                     address_taken: address_taken.contains(var),
                 });
                 collect_stmt_bindings(body, address_taken, locals);
@@ -1961,5 +2041,170 @@ mod tests {
             .locals
             .iter()
             .any(|local| local.name == "y" && matches!(local.ty, HirType::Array(..))));
+    }
+
+    // --- uint tests ---
+
+    #[test]
+    fn uint_decl_and_inference() {
+        let hir = lower("a: uint = 5u\nb = 40000u\nc: uint\nd = 30000u + 10000u");
+        assert_eq!(hir.globals[0].ty, HirType::Uint);
+        assert_eq!(hir.globals[1].ty, HirType::Uint);
+        assert_eq!(hir.globals[2].ty, HirType::Uint);
+        assert_eq!(hir.globals[3].ty, HirType::Uint);
+    }
+
+    #[test]
+    fn unsuffixed_literal_is_int_only() {
+        let errs = lower_err("x = 40000");
+        assert!(errs.iter().any(|e| e.message.contains("out of range")));
+
+        let errs = lower_err("x: uint = 5");
+        assert!(errs
+            .iter()
+            .any(|e| e.message.contains("expected uint, got int")));
+    }
+
+    #[test]
+    fn uint_literal_out_of_range() {
+        let errs = lower_err("x: uint = 65536u");
+        assert!(errs
+            .iter()
+            .any(|e| e.message.contains("uint literal out of range")));
+    }
+
+    #[test]
+    fn uint_arithmetic_requires_matching_types() {
+        let _hir = lower("fn f(a: uint, b: uint): uint\n  return a + b\nend");
+        let _hir = lower("fn f(a: uint): uint\n  return a + 1u\nend");
+        let _hir = lower("fn f(a: uint): uint\n  return a >> 1u\nend");
+        let _hir = lower("fn f(a: uint): bool\n  return a < 5u\nend");
+
+        let errs = lower_err("fn f(a: uint): uint\n  return a + 1\nend");
+        assert!(errs.iter().any(|e| e.message.contains("type mismatch")));
+
+        let errs = lower_err("fn f(a: uint, b: int): uint\n  return a + b\nend");
+        assert!(errs.iter().any(|e| e.message.contains("type mismatch")));
+
+        let errs = lower_err("x: uint = 30000 + 10000");
+        assert!(errs
+            .iter()
+            .any(|e| e.message.contains("expected uint, got int")));
+    }
+
+    #[test]
+    fn uint_unary_operators() {
+        let _hir = lower("fn f(a: uint): uint\n  return ~a\nend");
+        let errs = lower_err("fn f(a: uint): uint\n  return -a\nend");
+        assert!(errs
+            .iter()
+            .any(|e| e.message.contains("cannot negate uint")));
+
+        let errs = lower_err("x = -1u");
+        assert!(errs
+            .iter()
+            .any(|e| e.message.contains("cannot negate uint")));
+    }
+
+    #[test]
+    fn uint_constants_are_typed() {
+        let hir = lower("a = UINT_MIN\nb = UINT_MAX");
+        assert_eq!(hir.globals[0].ty, HirType::Uint);
+        assert_eq!(hir.globals[1].ty, HirType::Uint);
+        assert!(matches!(
+            hir.globals[0].init.as_ref().map(|e| &e.kind),
+            Some(HirExprKind::UintLit(0))
+        ));
+        assert!(matches!(
+            hir.globals[1].init.as_ref().map(|e| &e.kind),
+            Some(HirExprKind::UintLit(65535))
+        ));
+    }
+
+    #[test]
+    fn uint_conversion_intrinsics() {
+        let _hir = lower("fn f(a: int): uint\n  return itou(a)\nend");
+        let _hir = lower("fn f(a: uint): int\n  return utoi(a)\nend");
+        let _hir = lower("fn f(a: fixed): uint\n  return ftou(a)\nend");
+        let _hir = lower("fn f(a: uint): fixed\n  return utof(a)\nend");
+
+        let errs = lower_err("fn f(a: int): uint\n  return ftou(a)\nend");
+        assert!(errs.iter().any(|e| e.message.contains("ftou arg 1")));
+        let errs = lower_err("fn f(a: int): fixed\n  return utof(a)\nend");
+        assert!(errs.iter().any(|e| e.message.contains("utof arg 1")));
+    }
+
+    #[test]
+    fn uint_print_trace_and_minmax() {
+        let _hir = lower("printu(5u, 0, 0, 1)\ntraceu(5u)");
+        let _hir = lower("fn f(a: uint, b: uint): uint\n  return minu(a, b)\nend");
+        let _hir = lower("fn f(a: uint, b: uint): uint\n  return maxu(a, b)\nend");
+
+        let errs = lower_err("printu(5, 0, 0, 1)");
+        assert!(errs.iter().any(|e| e.message.contains("printu arg 1")));
+        let errs = lower_err("fn f(a: uint): uint\n  return minu(a, 1)\nend");
+        assert!(errs.iter().any(|e| e.message.contains("minu arg 2")));
+    }
+
+    #[test]
+    fn uint_struct_and_array_layout() {
+        let hir = lower("struct S\n  addr: uint\n  live: bool\nend");
+        let s = &hir.structs[0];
+        assert_eq!(s.size, 3);
+        assert_eq!(s.fields[0].ty, HirType::Uint);
+        assert_eq!(s.fields[0].offset, 0);
+        assert_eq!(s.fields[1].offset, 2);
+
+        let hir = lower("a: array[2] of uint");
+        assert_eq!(
+            hir.globals[0].ty,
+            HirType::Array(Box::new(HirType::Uint), 2)
+        );
+
+        let hir = lower("x: uint = 1u\ny: uint = 2u");
+        assert_eq!(hir.globals[0].address, 0);
+        assert_eq!(hir.globals[1].address, 2);
+    }
+
+    #[test]
+    fn uint_for_in_element() {
+        let _hir = lower("a: array[2] of uint\nfn f()\n  for _, v in a\n    traceu(v)\n  end\nend");
+    }
+
+    #[test]
+    fn uint_ref_types() {
+        let hir = lower("fn f(a: ref uint): uint\n  return a\nend");
+        assert_eq!(
+            hir.functions[0].params[0].ty,
+            HirType::Ref(Box::new(HirType::Uint))
+        );
+    }
+
+    #[test]
+    fn uint_range_loop_type() {
+        let hir = lower("fn f()\n  for i in 0u..10u\n    cls(0)\n  end\nend");
+        let i = hir.functions[0]
+            .locals
+            .iter()
+            .find(|local| local.name == "i")
+            .unwrap();
+        assert_eq!(i.ty, HirType::Uint);
+
+        let hir = lower("fn f()\n  for i in 0..10\n    cls(0)\n  end\nend");
+        let i = hir.functions[0]
+            .locals
+            .iter()
+            .find(|local| local.name == "i")
+            .unwrap();
+        assert_eq!(i.ty, HirType::Int);
+
+        let errs = lower_err("fn f()\n  for i in 0..10u\n    cls(0)\n  end\nend");
+        assert!(errs.iter().any(|e| e.message.contains("same type")));
+    }
+
+    #[test]
+    fn uint_array_index_requires_conversion() {
+        let errs = lower_err("a: array[2] of int\nfn f(i: uint)\n  cls(a[i])\nend");
+        assert!(errs.iter().any(|e| e.message.contains("index must be int")));
     }
 }

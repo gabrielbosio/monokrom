@@ -43,12 +43,13 @@ pub struct Field {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExpr {
     Int,
+    Uint,
     Fixed,
     Bool,
     Str,
     Void,
     Ref(Box<TypeExpr>),
-    Array(Box<TypeExpr>, i16),
+    Array(Box<TypeExpr>, i32),
     Named(String),
 }
 
@@ -131,7 +132,8 @@ impl PartialEq for Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
-    IntLit(i16),
+    IntLit(i32),
+    UintLit(i32),
     FixedLit(String),
     /// A fixed value given by its raw representation, so it stays correct
     /// whatever the fixed-point split is.

@@ -43,6 +43,19 @@ pub const OP_MAP: u8 = 0x6B;
 pub const OP_BXOR: u8 = 0x6C;
 pub const OP_PALT: u8 = 0x6D;
 pub const OP_FRAME_ADDR: u8 = 0x6E;
+pub const OP_UDIV: u8 = 0x6F;
+pub const OP_UMOD: u8 = 0x70;
+pub const OP_ULT: u8 = 0x71;
+pub const OP_UGT: u8 = 0x72;
+pub const OP_ULEQ: u8 = 0x73;
+pub const OP_UGEQ: u8 = 0x74;
+pub const OP_USHR: u8 = 0x75;
+pub const OP_ITOU: u8 = 0x76;
+pub const OP_UTOI: u8 = 0x77;
+pub const OP_PRINTU: u8 = 0x78;
+pub const OP_TRACEU: u8 = 0x79;
+pub const OP_UMIN: u8 = 0x7A;
+pub const OP_UMAX: u8 = 0x7B;
 
 pub const OP_LOAD1: u8 = 0x20;
 pub const OP_LOAD2: u8 = 0x21;
@@ -136,8 +149,16 @@ pub fn intrinsic_opcode(op: Intrinsic) -> u8 {
         Intrinsic::Atan2 => OP_ATAN2,
         Intrinsic::Ftoi => OP_FTOI,
         Intrinsic::Itof => OP_ITOF,
+        Intrinsic::Ftou => OP_FTOI,
+        Intrinsic::Utof => OP_ITOF,
+        Intrinsic::Itou => OP_ITOU,
+        Intrinsic::Utoi => OP_UTOI,
         Intrinsic::Tracef => OP_TRACEF,
         Intrinsic::Printf => OP_PRINTF,
+        Intrinsic::Printu => OP_PRINTU,
+        Intrinsic::Traceu => OP_TRACEU,
+        Intrinsic::Minu => OP_UMIN,
+        Intrinsic::Maxu => OP_UMAX,
         Intrinsic::Mget => OP_MGET,
         Intrinsic::Mset => OP_MSET,
         Intrinsic::Map => OP_MAP,
@@ -165,6 +186,12 @@ pub fn intrinsic_has_return_value(op: Intrinsic) -> bool {
             | Intrinsic::Atan2
             | Intrinsic::Ftoi
             | Intrinsic::Itof
+            | Intrinsic::Ftou
+            | Intrinsic::Utof
+            | Intrinsic::Itou
+            | Intrinsic::Utoi
+            | Intrinsic::Minu
+            | Intrinsic::Maxu
             | Intrinsic::Mget
     )
 }
@@ -250,12 +277,25 @@ fn op_name(b: u8) -> Option<&'static str> {
         OP_MSET => Some("Mset"),
         OP_MAP => Some("Map"),
         OP_FRAME_ADDR => Some("FrameAddr"),
+        OP_UDIV => Some("UDiv"),
+        OP_UMOD => Some("UMod"),
+        OP_ULT => Some("ULt"),
+        OP_UGT => Some("UGt"),
+        OP_ULEQ => Some("ULeq"),
+        OP_UGEQ => Some("UGeq"),
+        OP_USHR => Some("UShr"),
+        OP_ITOU => Some("Itou"),
+        OP_UTOI => Some("Utoi"),
+        OP_PRINTU => Some("Printu"),
+        OP_TRACEU => Some("Traceu"),
+        OP_UMIN => Some("UMin"),
+        OP_UMAX => Some("UMax"),
         _ => None,
     }
 }
 
 #[cfg(test)]
-const ALL_OPCODES: [u8; 78] = [
+const ALL_OPCODES: [u8; 91] = [
     OP_PUSH0,
     OP_PUSH1,
     OP_PUSH_I8,
@@ -334,6 +374,19 @@ const ALL_OPCODES: [u8; 78] = [
     OP_MAP,
     OP_PALT,
     OP_FRAME_ADDR,
+    OP_UDIV,
+    OP_UMOD,
+    OP_ULT,
+    OP_UGT,
+    OP_ULEQ,
+    OP_UGEQ,
+    OP_USHR,
+    OP_ITOU,
+    OP_UTOI,
+    OP_PRINTU,
+    OP_TRACEU,
+    OP_UMIN,
+    OP_UMAX,
 ];
 
 #[derive(Debug)]
