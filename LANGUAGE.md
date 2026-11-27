@@ -24,6 +24,7 @@ end
 ## Types
 
 - `int`: 16-bit signed integer. Range goes from -32768 to 32767.
+- `uint`: 16-bit unsigned integer. Range goes from 0 to 65535.
 - `fixed`: 8.8 fixed-point. Range goes from -128.0 to 127.99609375. Precision is 0.00390625. Compiler sugar over `int`.
 - `bool`: `true` or `false`.
 - `str`: Immutable string.
@@ -46,6 +47,7 @@ Type is inferred from the right-hand side:
 
 ```
 x = 5        // int
+x = 5u       // uint
 y = 3.75     // fixed
 alive = true // bool
 name = "hi"  // str
@@ -102,7 +104,7 @@ Precedence from highest to lowest:
 2. `-` `not` `~`: Unary negation, logical NOT, bitwise NOT
 3. `*` `/` `%`: Multiplication, division, modulo
 4. `+` `-`: Addition, subtraction
-5. `<<` `>>`: Shift left, arithmetic shift right (sign-extending)
+5. `<<` `>>`: Bit shift
 6. `==` `!=` `<` `>` `<=` `>=`: Comparison
 7. `&`: Bitwise AND
 8. `^`: Bitwise XOR
@@ -136,7 +138,7 @@ end
 
 ### For Loops
 
-#### Range (exclusive)
+Iteration of exclusive range:
 
 ```
 for i in 0..10
@@ -144,11 +146,19 @@ for i in 0..10
 end
 ```
 
-#### Range (inclusive)
+Iteration of inclusive range:
 
 ```
 for i in 0..=10
   // i goes 0, 1, 2, ..., 10
+end
+```
+
+`uint`s are also allowed in ranges:
+
+```
+for i in 0u..10u
+  // i goes 0u, 1u, 2u, ..., 9u
 end
 ```
 
@@ -343,6 +353,7 @@ end
 ## Zero initialization
 
 - `int`: `0`
+- `uint`: `0u`
 - `fixed`: `0.0`
 - `bool`: `false`
 - `str`: `""`
@@ -366,7 +377,8 @@ Built-in functions that compile to single opcodes.
 - `map(sx: int, sy: int, dx: int, dy: int, w: int, h: int)`: Draw map region. Tiles at (sx,sy) to screen at (dx,dy), wxh tiles. Tiles are drawn as sprites, so `palt` applies.
 - `palt(mask: int)`: Set which colors `spr` and `map` skip. Bit `i` set means color `i` is transparent. Defaults to 1, so color 0 is transparent and the other three are drawn. `palt(0)` makes sprites fully opaque.
 - `prints(s: str, x: int, y: int, col: int)`: Print string.
-- `printi(val: int, x: int, y: int, col: int)`: Print integer.
+- `printi(val: int, x: int, y: int, col: int)`: Print signed integer.
+- `printu(val: uint, x: int, y: int, col: int)`: Print unsigned integer.
 - `printf(val: fixed, x: int, y: int, col: int)`: Print fixed-point as decimal (e.g. "1.25").
 
 ### Input
@@ -423,8 +435,10 @@ val = peek(addr) + peek(addr + 1) * 256
 - `cos(x: fixed): fixed`: Cosine.
 - `sqrt(x: fixed): fixed`: Square root.
 - `abs(x: int): int`: Absolute value.
-- `min(a: int, b: int): int`: Minimum.
-- `max(a: int, b: int): int`: Maximum.
+- `min(a: int, b: int): int`: Minimum of two `int`s.
+- `max(a: int, b: int): int`: Maximum of two `int`s.
+- `minu(a: uint, b: uint): uint`: Minimum of two `uint`s.
+- `maxu(a: uint, b: uint): uint`: Maximum of two `uint`s.
 - `exp(x: fixed): fixed`: Euler's number raised to the power `x`. Clamps to the `fixed` range instead of wrapping.
 - `log(x: fixed): fixed`: Natural logarithm (ln). Returns `0` for `x <= 0`.
 - `pow(x: fixed, y: fixed): fixed`: `x` raised to the power `y`. Clamps to the `fixed` range instead of wrapping.
@@ -432,8 +446,12 @@ val = peek(addr) + peek(addr + 1) * 256
 
 ### Conversion
 
-- `ftoi(x: fixed): int`: Fixed to integer, rounding down.
-- `itof(x: int): fixed`: Integer to fixed-point. The integer must fit the `fixed` range or the result wraps.
+- `itou(x: int): uint`: Signed integer to unsigned integer.
+- `itof(x: int): fixed`: Signed integer to fixed-point. The `int` must fit the `fixed` range or the result wraps.
+- `utoi(x: uint): int`: Unsigned integer to signed integer. The `uint` must fit the `int` range or the result wraps.
+- `utof(x: uint): fixed`: Unsigned integer to fixed-point. The `uint` must fit the `fixed` range or the result wraps.
+- `ftoi(x: fixed): int`: Fixed-point to signed integer, rounding down.
+- `ftou(x: fixed): uint`: Fixed-point to unsigned integer, rounding down.
 
 ### Constants
 
@@ -443,6 +461,8 @@ val = peek(addr) + peek(addr + 1) * 256
 | `E` | `2.71875` | Euler's number, approximated to `fixed` precision |
 | `INT_MIN` | `-32768` | Minimum `int` value |
 | `INT_MAX` | `32767` | Maximum `int` value |
+| `UINT_MIN` | `0u` | Minimum `uint` value |
+| `UINT_MAX` | `65535u` | Maximum `uint` value |
 | `FIXED_MIN` | `-128.0` | Minimum `fixed` value |
 | `FIXED_MAX` | `127.99609375` | Maximum `fixed` value |
 
@@ -452,12 +472,14 @@ Constants are inlined at compile time.
 
 - `flip()`: End frame, present screen
 - `time(): int`: Seconds since program start
-- `rnd(max: int): int`: Random integer in [0, max)
+- `rnd(max: int): int`: Random signed integer in [0, max)
+- `rndu(max: uint): uint`: Random unsigned integer in [0, max)
 
 ### Debug
 
-- `tracei(val: int)`: Print integer to terminal
 - `traces(s: str)`: Print string to terminal
+- `tracei(val: int)`: Print signed integer to terminal
+- `traceu(val: uint)`: Print unsigned integer to terminal
 - `tracef(val: fixed)`: Print fixed-point as decimal to terminal
 
 ### Audio
