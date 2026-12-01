@@ -2,7 +2,10 @@ use std::collections::VecDeque;
 
 use macroquad::prelude::*;
 
-use crate::config::{COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, TILE_WIDTH};
+use crate::config::{
+    COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, MAP_HEIGHT, MAP_REGION_SIZE,
+    MAP_WIDTH, TILE_WIDTH,
+};
 use crate::editor::sprite::SpriteEditor;
 use crate::input::{
     is_arrow_modifier_pressed, is_shift_pressed, is_shortcut_modifier_pressed, should_key_fire,
@@ -51,7 +54,7 @@ impl MapEditorOutput {
 }
 
 pub struct MapEditor {
-    pub data: [u8; 4096],
+    pub data: [u8; MAP_REGION_SIZE],
     cursor_x: u16,
     cursor_y: u16,
     selected_tile: u8,
@@ -73,7 +76,7 @@ impl Default for MapEditor {
 impl MapEditor {
     pub fn new() -> Self {
         Self {
-            data: [0; 4096],
+            data: [0; MAP_REGION_SIZE],
             cursor_x: 0,
             cursor_y: 0,
             selected_tile: 0,
@@ -105,8 +108,8 @@ impl MapEditor {
         }
         if self.peeking {
             self.painting = false;
-            let max_x = 128u16.saturating_sub(PEEK_TILES_X);
-            let max_y = 32u16.saturating_sub(PEEK_TILES_Y);
+            let max_x = (MAP_WIDTH as u16).saturating_sub(PEEK_TILES_X);
+            let max_y = (MAP_HEIGHT as u16).saturating_sub(PEEK_TILES_Y);
             let step: u16 = if is_shift_pressed() { 8 } else { 1 };
             if is_key_pressed(KeyCode::Left) {
                 self.viewport_x = self.viewport_x.saturating_sub(step);
@@ -172,16 +175,16 @@ impl MapEditor {
             self.cursor_x = self.cursor_x.saturating_sub(step);
             moved = true;
         }
-        if should_key_fire(KeyCode::Right, fast) && self.cursor_x < 127 {
-            self.cursor_x = (self.cursor_x + step).min(127);
+        if should_key_fire(KeyCode::Right, fast) && self.cursor_x < (MAP_WIDTH - 1) as u16 {
+            self.cursor_x = (self.cursor_x + step).min((MAP_WIDTH - 1) as u16);
             moved = true;
         }
         if should_key_fire(KeyCode::Up, fast) && self.cursor_y > 0 {
             self.cursor_y = self.cursor_y.saturating_sub(step);
             moved = true;
         }
-        if should_key_fire(KeyCode::Down, fast) && self.cursor_y < 31 {
-            self.cursor_y = (self.cursor_y + step).min(31);
+        if should_key_fire(KeyCode::Down, fast) && self.cursor_y < (MAP_HEIGHT - 1) as u16 {
+            self.cursor_y = (self.cursor_y + step).min((MAP_HEIGHT - 1) as u16);
             moved = true;
         }
 
@@ -219,7 +222,7 @@ impl MapEditor {
         }
 
         if is_key_pressed(KeyCode::C) {
-            let idx = self.cursor_y as usize * 128 + self.cursor_x as usize;
+            let idx = self.cursor_y as usize * MAP_WIDTH + self.cursor_x as usize;
             self.select_tile(self.data[idx]);
         }
 
@@ -253,13 +256,13 @@ impl MapEditor {
             for tx in 0..cols {
                 let mx = self.viewport_x + tx;
                 let my = self.viewport_y + ty;
-                if mx < 128 && my < 32 {
-                    let tile = self.data[my as usize * 128 + mx as usize];
+                if mx < MAP_WIDTH as u16 && my < MAP_HEIGHT as u16 {
+                    let tile = self.data[my as usize * MAP_WIDTH + mx as usize];
                     let sx = tx as f32 * 8.0;
                     let sy = ty as f32 * 8.0;
                     for py in 0..8u8 {
                         for px in 0..8u8 {
-                            let c = sprites.get_pixel(tile, px, py);
+                            let c = sprites.get_pixel(tile as u16, px, py);
                             if c != 0 {
                                 helpers.draw_rect(
                                     sx + px as f32,
@@ -297,7 +300,7 @@ impl MapEditor {
                 let by = row as f32 * 8.0;
                 for py in 0..8u8 {
                     for px in 0..8u8 {
-                        let c = sprites.get_pixel(si, px, py);
+                        let c = sprites.get_pixel(si as u16, px, py);
                         if c != 0 {
                             helpers.draw_rect(
                                 bx + px as f32,
@@ -348,7 +351,7 @@ impl MapEditor {
         // Selected tile preview
         for py in 0..8u8 {
             for px in 0..8u8 {
-                let c = sprites.get_pixel(self.selected_tile, px, py);
+                let c = sprites.get_pixel(self.selected_tile as u16, px, py);
                 if c != 0 {
                     helpers.draw_rect(
                         144.0 + px as f32,
@@ -374,7 +377,7 @@ impl MapEditor {
 
     /// Place `tile` at the cursor position. Returns true if the tile changed.
     fn place_tile(&mut self, tile: u8) -> bool {
-        let idx = self.cursor_y as usize * 128 + self.cursor_x as usize;
+        let idx = self.cursor_y as usize * MAP_WIDTH + self.cursor_x as usize;
         let old = self.data[idx];
         if old == tile {
             return false;
@@ -390,7 +393,7 @@ impl MapEditor {
 
     fn do_undo(&mut self) -> MapEditorOutput {
         if let Some((x, y, old_tile)) = self.undo.pop_back() {
-            let idx = y as usize * 128 + x as usize;
+            let idx = y as usize * MAP_WIDTH + x as usize;
             let current = self.data[idx];
             self.redo.push_back((x, y, current));
             self.data[idx] = old_tile;
@@ -401,7 +404,7 @@ impl MapEditor {
 
     fn do_redo(&mut self) -> MapEditorOutput {
         if let Some((x, y, tile)) = self.redo.pop_back() {
-            let idx = y as usize * 128 + x as usize;
+            let idx = y as usize * MAP_WIDTH + x as usize;
             let current = self.data[idx];
             self.undo.push_back((x, y, current));
             self.data[idx] = tile;

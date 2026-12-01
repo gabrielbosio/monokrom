@@ -446,7 +446,7 @@ impl Bytecode {
         self.code.push(bytes[1]);
     }
 
-    pub fn patch_i16(&mut self, offset: usize, v: i16) {
+    pub fn patch_u16(&mut self, offset: usize, v: u16) {
         let bytes = v.to_le_bytes();
         self.code[offset] = bytes[0];
         self.code[offset + 1] = bytes[1];

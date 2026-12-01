@@ -3,7 +3,8 @@ use std::collections::VecDeque;
 use macroquad::prelude::*;
 
 use crate::config::{
-    COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, SPRITE_SIZE, TILE_WIDTH,
+    COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, SPRITE_COUNT, SPRITE_REGION_SIZE,
+    SPRITE_SIZE, TILE_WIDTH,
 };
 use crate::input::{
     is_arrow_modifier_pressed, is_shift_pressed, is_shortcut_modifier_pressed, should_key_fire,
@@ -11,8 +12,9 @@ use crate::input::{
 use crate::render::DrawHelpers;
 
 const UNDO_LIMIT: usize = 32;
-const SHEET_ROWS: u8 = 16;
-const SHEET_COLS: u8 = 11;
+const VISIBLE_ROWS: u16 = 16;
+const TOTAL_ROWS: u16 = SPRITE_COUNT as u16 / 16;
+const SHEET_COLS: u16 = 11;
 const SHEET_TILE: f32 = 8.0;
 const PANEL_SIZE: f32 = 64.0;
 const COARSE_STEP_TILES: u8 = 4;
@@ -25,7 +27,7 @@ struct SpriteBlock {
 }
 
 struct Snapshot {
-    base: u8,
+    base: u16,
     block: SpriteBlock,
 }
 
@@ -65,8 +67,8 @@ impl SpriteEditorOutput {
 }
 
 pub struct SpriteEditor {
-    pub data: [u8; 4096],
-    selected: u8,
+    pub data: [u8; SPRITE_REGION_SIZE],
+    selected: u16,
     cursor_x: u8,
     cursor_y: u8,
     color: u8,
@@ -74,7 +76,8 @@ pub struct SpriteEditor {
     redo: VecDeque<Snapshot>,
     clipboard: Option<SpriteBlock>,
     painting: bool,
-    sheet_col: u8,
+    sheet_col: u16,
+    sheet_row: u16,
     zoom_index: usize,
 }
 
@@ -87,7 +90,7 @@ impl Default for SpriteEditor {
 impl SpriteEditor {
     pub fn new() -> Self {
         Self {
-            data: [0; 4096],
+            data: [0; SPRITE_REGION_SIZE],
             selected: 0,
             cursor_x: 0,
             cursor_y: 0,
@@ -97,6 +100,7 @@ impl SpriteEditor {
             clipboard: None,
             painting: false,
             sheet_col: 0,
+            sheet_row: 0,
             zoom_index: 0,
         }
     }
@@ -291,7 +295,7 @@ impl SpriteEditor {
         }
     }
 
-    pub fn get_pixel(&self, sprite: u8, x: u8, y: u8) -> u8 {
+    pub fn get_pixel(&self, sprite: u16, x: u8, y: u8) -> u8 {
         let base = sprite as usize * SPRITE_SIZE + y as usize * 2;
         let byte_idx = x as usize / 4;
         let bit_shift = 6 - (x as usize % 4) * 2;
@@ -323,10 +327,11 @@ impl SpriteEditor {
         }
 
         // Sprite sheet view
-        for row in 0..SHEET_ROWS {
+        for row in 0..VISIBLE_ROWS {
             for col in 0..SHEET_COLS {
                 let sheet_col = self.sheet_col + col;
-                let si = row * 16 + sheet_col;
+                let sheet_row = self.sheet_row + row;
+                let si = sheet_row * 16 + sheet_col;
                 let bx = sheet_x + col as f32 * SHEET_TILE;
                 let by = sheet_y + row as f32 * SHEET_TILE;
                 for py in 0..8u8 {
@@ -361,28 +366,46 @@ impl SpriteEditor {
             sheet_x - 1.0,
             sheet_y - 1.0,
             SHEET_COLS as f32 * SHEET_TILE + 2.0,
-            SHEET_ROWS as f32 * SHEET_TILE + 2.0,
+            VISIBLE_ROWS as f32 * SHEET_TILE + 2.0,
             COLOR_LIGHT_GRAY,
         );
 
-        // Tile panel scrollbar
+        // Tile panel scrollbars
         let track_w = SHEET_COLS as f32 * SHEET_TILE;
         let thumb_w = (track_w * SHEET_COLS as f32 / 16.0).round().max(1.0);
         let max_start = (16 - SHEET_COLS) as f32;
         let thumb_x = (track_w - thumb_w) * self.sheet_col as f32 / max_start;
         helpers.draw_rect(
             sheet_x + thumb_x.round(),
-            sheet_y + SHEET_ROWS as f32 * SHEET_TILE,
+            sheet_y + VISIBLE_ROWS as f32 * SHEET_TILE,
             thumb_w,
             1.0,
             COLOR_WHITE,
         );
 
+        let track_h = VISIBLE_ROWS as f32 * SHEET_TILE;
+        let thumb_h = (track_h * VISIBLE_ROWS as f32 / TOTAL_ROWS as f32)
+            .round()
+            .max(1.0);
+        let max_row_start = (TOTAL_ROWS - VISIBLE_ROWS) as f32;
+        let thumb_y = (track_h - thumb_h) * self.sheet_row as f32 / max_row_start;
+        helpers.draw_rect(
+            sheet_x + SHEET_COLS as f32 * SHEET_TILE + 1.0,
+            sheet_y + thumb_y.round(),
+            1.0,
+            thumb_h,
+            COLOR_WHITE,
+        );
+
         // Spritesheet cursor, drawn outside the sprite
-        if sel_col >= self.sheet_col && sel_col + tile_span <= self.sheet_col + SHEET_COLS {
+        if sel_col >= self.sheet_col
+            && sel_col + tile_span as u16 <= self.sheet_col + SHEET_COLS
+            && sel_row >= self.sheet_row
+            && sel_row + tile_span as u16 <= self.sheet_row + VISIBLE_ROWS
+        {
             let span = tile_span as f32 * SHEET_TILE;
             let sel_bx = sheet_x + (sel_col - self.sheet_col) as f32 * SHEET_TILE;
-            let sel_by = sheet_y + sel_row as f32 * SHEET_TILE;
+            let sel_by = sheet_y + (sel_row - self.sheet_row) as f32 * SHEET_TILE;
             helpers.draw_outline(
                 sel_bx - 1.0,
                 sel_by - 1.0,
@@ -462,10 +485,11 @@ impl SpriteEditor {
         self.select(self.selected);
     }
 
-    fn select(&mut self, idx: u8) {
-        let max_pos = 16 - self.tile_span();
-        let col = (idx % 16).min(max_pos);
-        let row = (idx / 16).min(max_pos);
+    fn select(&mut self, idx: u16) {
+        let max_col = 16 - self.tile_span() as u16;
+        let max_row = TOTAL_ROWS - self.tile_span() as u16;
+        let col = (idx % 16).min(max_col);
+        let row = (idx / 16).min(max_row);
         self.selected = row * 16 + col;
         self.ensure_selected_visible();
     }
@@ -479,29 +503,41 @@ impl SpriteEditor {
     }
 
     fn move_selection(&mut self, dx: i8, dy: i8) {
-        let positions = (16 - self.tile_span() + 1) as i8;
-        let col = (self.selected % 16) as i8;
-        let row = (self.selected / 16) as i8;
-        let new_col = (col + dx).rem_euclid(positions) as u8;
-        let new_row = (row + dy).rem_euclid(positions) as u8;
+        let col_positions = (16 - self.tile_span() as u16 + 1) as i32;
+        let row_positions = (TOTAL_ROWS - self.tile_span() as u16 + 1) as i32;
+        let col = (self.selected % 16) as i32;
+        let row = (self.selected / 16) as i32;
+        let new_col = (col + dx as i32).rem_euclid(col_positions) as u16;
+        let new_row = (row + dy as i32).rem_euclid(row_positions) as u16;
         self.select(new_row * 16 + new_col);
     }
 
     fn ensure_selected_visible(&mut self) {
-        let max_start = SHEET_ROWS - SHEET_COLS;
-        self.sheet_col = self.sheet_col.min(max_start);
+        let max_col_start = 16 - SHEET_COLS;
+        let max_row_start = TOTAL_ROWS - VISIBLE_ROWS;
+        self.sheet_col = self.sheet_col.min(max_col_start);
+        self.sheet_row = self.sheet_row.min(max_row_start);
+
         let sel_col = self.selected % 16;
-        let span = self.tile_span();
+        let sel_row = self.selected / 16;
+        let span = self.tile_span() as u16;
+
         if sel_col < self.sheet_col {
             self.sheet_col = sel_col;
         } else if sel_col + span > self.sheet_col + SHEET_COLS {
-            self.sheet_col = (sel_col + span - SHEET_COLS).min(max_start);
+            self.sheet_col = (sel_col + span - SHEET_COLS).min(max_col_start);
+        }
+
+        if sel_row < self.sheet_row {
+            self.sheet_row = sel_row;
+        } else if sel_row + span > self.sheet_row + VISIBLE_ROWS {
+            self.sheet_row = (sel_row + span - VISIBLE_ROWS).min(max_row_start);
         }
     }
 
-    fn tile_at(&self, x: u8, y: u8) -> u8 {
-        let col = self.selected % 16 + x / 8;
-        let row = self.selected / 16 + y / 8;
+    fn tile_at(&self, x: u8, y: u8) -> u16 {
+        let col = self.selected % 16 + x as u16 / 8;
+        let row = self.selected / 16 + y as u16 / 8;
         row * 16 + col
     }
 
@@ -515,7 +551,7 @@ impl SpriteEditor {
         self.set_pixel(tile, x % 8, y % 8, color);
     }
 
-    fn set_pixel(&mut self, sprite: u8, x: u8, y: u8, color: u8) {
+    fn set_pixel(&mut self, sprite: u16, x: u8, y: u8, color: u8) {
         let base = sprite as usize * SPRITE_SIZE + y as usize * 2;
         let byte_idx = x as usize / 4;
         let bit_shift = 6 - (x as usize % 4) * 2;
@@ -524,7 +560,7 @@ impl SpriteEditor {
             (self.data[base + byte_idx] & mask) | ((color & 3) << bit_shift);
     }
 
-    fn get_block(&self, base: u8, tiles: u8) -> SpriteBlock {
+    fn get_block(&self, base: u16, tiles: u8) -> SpriteBlock {
         let mut data = Vec::with_capacity(tiles as usize * tiles as usize * SPRITE_SIZE);
         for ty in 0..tiles {
             for tx in 0..tiles {
@@ -536,7 +572,7 @@ impl SpriteEditor {
         SpriteBlock { tiles, data }
     }
 
-    fn set_block(&mut self, base: u8, block: &SpriteBlock) {
+    fn set_block(&mut self, base: u16, block: &SpriteBlock) {
         for ty in 0..block.tiles {
             for tx in 0..block.tiles {
                 let src = (ty as usize * block.tiles as usize + tx as usize) * SPRITE_SIZE;
@@ -733,7 +769,7 @@ mod tests {
         editor.move_selection(1, 0);
         assert_eq!(editor.selected, 0);
         editor.move_selection(0, -1);
-        assert_eq!(editor.selected, 128);
+        assert_eq!(editor.selected, 256);
     }
 
     #[test]

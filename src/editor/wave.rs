@@ -3,7 +3,9 @@ use std::collections::VecDeque;
 use macroquad::prelude::*;
 
 use crate::audio::format::SoundData;
-use crate::config::{COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, TILE_WIDTH};
+use crate::config::{
+    COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, TILE_WIDTH, WAVE_TABLE_COUNT, WAVE_TABLE_SIZE,
+};
 use crate::input::{
     is_arrow_modifier_pressed, is_shift_pressed, is_shortcut_modifier_pressed, should_key_fire,
 };
@@ -57,7 +59,7 @@ pub struct WaveEditor {
     sample: u8,
     undo: VecDeque<SoundData>,
     redo: VecDeque<SoundData>,
-    clipboard: Option<[u8; 16]>,
+    clipboard: Option<[u8; WAVE_TABLE_SIZE]>,
 }
 
 impl Default for WaveEditor {
@@ -128,9 +130,9 @@ impl WaveEditor {
             && (is_key_down(KeyCode::Left) || is_key_down(KeyCode::Right))
         {
             if should_key_fire(KeyCode::Left, false) {
-                self.wave = (self.wave + 15) % 16;
+                self.wave = (self.wave + WAVE_TABLE_COUNT as u8 - 1) % WAVE_TABLE_COUNT as u8;
             } else if should_key_fire(KeyCode::Right, false) {
-                self.wave = (self.wave + 1) % 16;
+                self.wave = (self.wave + 1) % WAVE_TABLE_COUNT as u8;
             }
             return WaveEditorOutput::none();
         }
@@ -161,7 +163,7 @@ impl WaveEditor {
 
         if is_key_pressed(KeyCode::Delete) {
             self.push_undo(data);
-            data.waves[self.wave as usize] = [0; 16];
+            data.waves[self.wave as usize] = [0; WAVE_TABLE_SIZE];
             return WaveEditorOutput::modified();
         }
 

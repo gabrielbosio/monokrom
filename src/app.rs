@@ -6,10 +6,10 @@ use crate::audio::output::AudioOutput;
 use crate::compiler;
 use crate::config::{
     APU_MASTER_VOLUME, APU_PANNING, COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE,
-    CURSOR_BLINK_RATE, EDITOR_TILES_X, EDITOR_TILES_Y, MAP_REGION_START, SCREEN_HEIGHT,
-    SCREEN_TILES_X, SCREEN_TILES_Y, SCREEN_WIDTH, SCROLLBAR_WIDTH, SPRITE_REGION_START,
-    TILE_HEIGHT, TILE_WIDTH, WAVE_RAM_SIZE, WAVE_RAM_START, WAVE_TABLE_REGION_SIZE,
-    WAVE_TABLE_REGION_START,
+    CURSOR_BLINK_RATE, EDITOR_TILES_X, EDITOR_TILES_Y, MAP_REGION_SIZE, MAP_REGION_START,
+    SCREEN_BUTTONS, SCREEN_HEIGHT, SCREEN_TILES_X, SCREEN_TILES_Y, SCREEN_WIDTH, SCROLLBAR_WIDTH,
+    SPRITE_REGION_SIZE, SPRITE_REGION_START, TILE_HEIGHT, TILE_WIDTH, WAVE_RAM_SIZE,
+    WAVE_RAM_START, WAVE_TABLE_REGION_SIZE, WAVE_TABLE_REGION_START,
 };
 use crate::editor::{
     operations, Cursor, CursorPosition, History, MapEditor, MapEditorAction, Selection, SfxEditor,
@@ -839,9 +839,9 @@ impl App {
             match compiler::compile(&source) {
                 Ok(bc) => match Vm::new(&bc, get_time()) {
                     Ok(mut vm) => {
-                        vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + 4096]
+                        vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE]
                             .copy_from_slice(&self.sprite_editor.data);
-                        vm.memory[MAP_REGION_START..MAP_REGION_START + 4096]
+                        vm.memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE]
                             .copy_from_slice(&self.map_editor.data);
                         let waves = self.sound_data.to_wave_bytes();
                         vm.memory[WAVE_TABLE_REGION_START
@@ -1621,7 +1621,6 @@ impl App {
             None => return,
         };
 
-        vm.prev_buttons = vm.buttons;
         let mut buttons = sample_buttons();
         if self.run_enter_held {
             if is_key_down(KeyCode::Enter) || is_key_down(KeyCode::KpEnter) {
@@ -1630,7 +1629,7 @@ impl App {
                 self.run_enter_held = false;
             }
         }
-        vm.buttons = buttons;
+        vm.memory[SCREEN_BUTTONS] = buttons;
         vm.current_time = get_time();
 
         match vm.run_until_flip() {
@@ -2141,12 +2140,11 @@ impl App {
             None => return,
         };
         let palette = [COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE];
-        for y in 0..144 {
-            for x in 0..160 {
-                let pixel = vm.framebuffer[y * 160 + x] as usize & 3;
-                let color = palette[pixel];
+        for y in 0..SCREEN_HEIGHT {
+            for x in 0..SCREEN_WIDTH {
+                let pixel = vm.pget(x as i32, y as i32) as usize;
                 if pixel != 0 {
-                    helpers.draw_rect(x as f32, y as f32, 1.0, 1.0, color);
+                    helpers.draw_rect(x as f32, y as f32, 1.0, 1.0, palette[pixel]);
                 }
             }
         }
@@ -2360,8 +2358,8 @@ fn find_initial_text(selection: &Selection, cursor: &Cursor, buffer: &TextBuffer
 
 pub type DataSections<'a> = (
     &'a str,
-    [u8; 4096],
-    [u8; 4096],
+    [u8; SPRITE_REGION_SIZE],
+    [u8; MAP_REGION_SIZE],
     [u8; WAVE_TABLE_REGION_SIZE],
     Vec<u8>,
 );
@@ -2385,8 +2383,8 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
         .unwrap_or(content.len());
     let source = &content[..source_end];
 
-    let mut spr = [0u8; 4096];
-    let mut map = [0u8; 4096];
+    let mut spr = [0u8; SPRITE_REGION_SIZE];
+    let mut map = [0u8; MAP_REGION_SIZE];
     let mut waves = [0u8; WAVE_TABLE_REGION_SIZE];
     let mut sfx = Vec::new();
 

@@ -15,8 +15,9 @@ use macroquad::prelude::*;
 use app::App;
 use audio::format::write_sfx_memory;
 use config::{
-    APU_MASTER_VOLUME, APU_PANNING, MAP_REGION_START, SPRITE_REGION_START, WAVE_RAM_SIZE,
-    WAVE_RAM_START, WAVE_TABLE_REGION_SIZE, WAVE_TABLE_REGION_START,
+    APU_MASTER_VOLUME, APU_PANNING, MAP_REGION_SIZE, MAP_REGION_START, SPRITE_REGION_SIZE,
+    SPRITE_REGION_START, WAVE_RAM_SIZE, WAVE_RAM_START, WAVE_TABLE_REGION_SIZE,
+    WAVE_TABLE_REGION_START,
 };
 
 use vm::Vm;
@@ -77,16 +78,16 @@ fn detect_embedded_game() -> Option<Vm> {
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_data_sections(vm: &mut Vm, payload: &[u8], bc_len: usize) {
     let spr_start = 4 + bc_len;
-    if payload.len() >= spr_start + 4096 {
-        vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + 4096]
-            .copy_from_slice(&payload[spr_start..spr_start + 4096]);
+    if payload.len() >= spr_start + SPRITE_REGION_SIZE {
+        vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE]
+            .copy_from_slice(&payload[spr_start..spr_start + SPRITE_REGION_SIZE]);
     }
-    let map_start = spr_start + 4096;
-    if payload.len() >= map_start + 4096 {
-        vm.memory[MAP_REGION_START..MAP_REGION_START + 4096]
-            .copy_from_slice(&payload[map_start..map_start + 4096]);
+    let map_start = spr_start + SPRITE_REGION_SIZE;
+    if payload.len() >= map_start + MAP_REGION_SIZE {
+        vm.memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE]
+            .copy_from_slice(&payload[map_start..map_start + MAP_REGION_SIZE]);
     }
-    let waves_start = map_start + 4096;
+    let waves_start = map_start + MAP_REGION_SIZE;
     if payload.len() >= waves_start + WAVE_TABLE_REGION_SIZE {
         vm.memory[WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
             .copy_from_slice(&payload[waves_start..waves_start + WAVE_TABLE_REGION_SIZE]);
@@ -108,8 +109,8 @@ fn detect_embedded_game() -> Option<Vm> {
     let (source, spr, map, waves, sfx) = split_data_sections(&full_source);
     let bc = compile(source).ok()?;
     let mut vm = Vm::new(&bc, 0.0).ok()?;
-    vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + 4096].copy_from_slice(&spr);
-    vm.memory[MAP_REGION_START..MAP_REGION_START + 4096].copy_from_slice(&map);
+    vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE].copy_from_slice(&spr);
+    vm.memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE].copy_from_slice(&map);
     vm.memory[WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
         .copy_from_slice(&waves);
     write_sfx_memory(&sfx, &mut vm.memory);
@@ -155,8 +156,8 @@ mod tests {
         let mut payload = Vec::new();
         payload.extend(&(bc_bytes.len() as u32).to_le_bytes());
         payload.extend(&bc_bytes);
-        payload.extend(&[0u8; 4096]);
-        payload.extend(&[0u8; 4096]);
+        payload.extend(&[0u8; SPRITE_REGION_SIZE]);
+        payload.extend(&[0u8; MAP_REGION_SIZE]);
         payload.extend(&[0u8; WAVE_TABLE_REGION_SIZE]);
         payload.extend(&data.to_sfx_bytes());
 

@@ -171,14 +171,19 @@ fn emit_function(
             emit_instruction(bc, *val, inst, &uses, func_indices, value_funcs)?;
         }
 
-        emit_terminator(bc, block.id, &block.terminator, &block_by_id, &mut patches);
+        emit_terminator(bc, block.id, &block.terminator, &block_by_id, &mut patches)?;
+    }
+
+    if bc.pos() > u16::MAX as usize {
+        return Err(CompileError::new("bytecode exceeds 64KB limit"));
     }
 
     // Pass 2: patch jumps
     for patch in &patches {
         let target_offset = block_offsets[&patch.target];
-        let rel = target_offset as isize - (patch.patch_offset as isize + 2);
-        bc.patch_i16(patch.patch_offset, rel as i16);
+        let target = u16::try_from(target_offset)
+            .map_err(|_| CompileError::new("bytecode exceeds 64KB limit"))?;
+        bc.patch_u16(patch.patch_offset, target);
     }
 
     Ok(())
@@ -343,13 +348,13 @@ fn emit_terminator(
     term: &Terminator,
     block_by_id: &HashMap<BlockId, &BasicBlock>,
     patches: &mut Vec<JumpPatch>,
-) {
+) -> Result<(), CompileError> {
     match term {
         Terminator::Jump(target) => {
             emit_phi_copies(bc, current_block, *target, block_by_id);
             bc.emit_op(OP_JUMP);
             let patch_offset = bc.pos();
-            bc.emit_i16(0);
+            bc.emit_u16(0);
             patches.push(JumpPatch {
                 patch_offset,
                 target: *target,
@@ -364,13 +369,13 @@ fn emit_terminator(
             bc.emit_u16(cond.0 as u16);
             bc.emit_op(OP_JUMP_IF_FALSE);
             let else_patch_offset = bc.pos();
-            bc.emit_i16(0); // placeholder for else copies
+            bc.emit_u16(0); // placeholder for else copies
 
             // Then path: phi copies + jump to then_block
             emit_phi_copies(bc, current_block, *then_block, block_by_id);
             bc.emit_op(OP_JUMP);
             let then_patch_offset = bc.pos();
-            bc.emit_i16(0);
+            bc.emit_u16(0);
             patches.push(JumpPatch {
                 patch_offset: then_patch_offset,
                 target: *then_block,
@@ -378,13 +383,14 @@ fn emit_terminator(
 
             // Else path: patch JumpIfFalse to land here
             let else_copies_pos = bc.pos();
-            let rel = else_copies_pos as isize - (else_patch_offset as isize + 2);
-            bc.patch_i16(else_patch_offset, rel as i16);
+            let target = u16::try_from(else_copies_pos)
+                .map_err(|_| CompileError::new("bytecode exceeds 64KB limit"))?;
+            bc.patch_u16(else_patch_offset, target);
 
             emit_phi_copies(bc, current_block, *else_block, block_by_id);
             bc.emit_op(OP_JUMP);
             let else_jump_patch = bc.pos();
-            bc.emit_i16(0);
+            bc.emit_u16(0);
             patches.push(JumpPatch {
                 patch_offset: else_jump_patch,
                 target: *else_block,
@@ -399,6 +405,7 @@ fn emit_terminator(
             bc.emit_op(OP_RET);
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

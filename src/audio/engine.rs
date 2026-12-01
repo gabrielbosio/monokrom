@@ -1,6 +1,7 @@
 use crate::audio::format::{Event, SoundData};
 use crate::audio::notes::{pulse_period, wave_period, NOTE_MAX, NOTE_OFF};
 use crate::audio::synth::ChannelSynth;
+use crate::config::WAVE_TABLE_COUNT;
 
 pub const TICK_RATE: f64 = 60.0;
 pub const FRAME_SEQUENCER_RATE: f64 = 512.0;
@@ -91,7 +92,7 @@ impl SoundEngine {
         }
         self.data = data;
         if let Some(slot) = self.wave_preview_slot {
-            self.wave_ram = self.data.waves[slot.min(15) as usize];
+            self.wave_ram = self.data.waves[slot.min((WAVE_TABLE_COUNT - 1) as u8) as usize];
         }
     }
 
@@ -134,7 +135,7 @@ impl SoundEngine {
 
     pub fn preview_wave(&mut self, slot: u8) {
         self.clear_channels();
-        let slot = slot.min(15);
+        let slot = slot.min((WAVE_TABLE_COUNT - 1) as u8);
         self.wave_ram = self.data.waves[slot as usize];
         self.wave_preview_slot = Some(slot);
         let channel = &mut self.channels[2];
@@ -148,7 +149,7 @@ impl SoundEngine {
 
     pub fn update_wave_preview(&mut self, slot: u8) {
         if self.wave_preview_slot == Some(slot) {
-            self.wave_ram = self.data.waves[slot.min(15) as usize];
+            self.wave_ram = self.data.waves[slot.min((WAVE_TABLE_COUNT - 1) as u8) as usize];
         }
     }
 
@@ -244,7 +245,7 @@ impl SoundEngine {
     fn apply_wave_event(&mut self, event: Event) {
         let note = event.param;
         let slot = event.extra;
-        if slot <= 15 {
+        if (slot as usize) < WAVE_TABLE_COUNT {
             self.wave_ram = self.data.waves[slot as usize];
         }
         let state = &mut self.channels[2];
@@ -489,6 +490,23 @@ mod tests {
         engine.apply_song_frame(1, 0);
         assert_eq!(channel(&engine, 2).period, 1899);
         assert_eq!(engine.wave_ram()[0], 0x0F);
+    }
+
+    #[test]
+    fn wave_slot_63_copies_the_last_table() {
+        let slot = WAVE_TABLE_COUNT - 1;
+        let mut data = test_data();
+        data.waves[slot][0] = 0x0F;
+        let mut song = Song::new();
+        song.frames.push([Event::default(); 4]);
+        song.frames[0][2].param = 34;
+        song.frames[0][2].volume_timbre = 0xF0;
+        song.frames[0][2].extra = slot as u8;
+        data.songs[1] = song;
+        let mut engine = SoundEngine::new(48000, data);
+        engine.apply_song_frame(1, 0);
+        assert_eq!(engine.wave_ram()[0], 0x0F);
+        assert_eq!(channel(&engine, 2).shape, slot as u8);
     }
 
     #[test]

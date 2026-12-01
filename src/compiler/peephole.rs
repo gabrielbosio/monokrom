@@ -61,12 +61,10 @@ pub fn optimize(bc: &mut Bytecode) {
         match op {
             OP_JUMP | OP_JUMP_IF_FALSE => {
                 new_code.push(op);
-                let rel = i16::from_le_bytes([bc.code[pc + 1], bc.code[pc + 2]]);
-                let old_target = (pc + 3).wrapping_add(rel as usize);
-                let new_pc = old_to_new[pc];
+                let old_target = u16::from_le_bytes([bc.code[pc + 1], bc.code[pc + 2]]) as usize;
                 let new_target = old_to_new[old_target];
-                let new_rel = new_target as isize - (new_pc + 3) as isize;
-                let bytes = (new_rel as i16).to_le_bytes();
+                debug_assert!(new_target <= u16::MAX as usize);
+                let bytes = (new_target as u16).to_le_bytes();
                 new_code.push(bytes[0]);
                 new_code.push(bytes[1]);
             }
@@ -195,13 +193,45 @@ mod tests {
     }
 
     #[test]
+    fn absolute_jump_targets_beyond_32kb() {
+        let mut src = String::from("fn main()\n  cond = btn(0)\n  if cond\n");
+        for _ in 0..6000 {
+            src.push_str("    pset(0, 0, 1)\n");
+        }
+        src.push_str("  else\n    pset(0, 0, 2)\n  end\n  flip()\nend\n");
+
+        let bc = compile(&src).unwrap();
+        assert!(bc.code.len() > 32 * 1024, "code is {} bytes", bc.code.len());
+
+        let mut pc = 0;
+        let mut targets = Vec::new();
+        while pc < bc.code.len() {
+            let op = bc.code[pc];
+            if op == OP_JUMP || op == OP_JUMP_IF_FALSE {
+                targets.push((
+                    op,
+                    u16::from_le_bytes([bc.code[pc + 1], bc.code[pc + 2]]) as usize,
+                ));
+            }
+            pc += inst_size(op);
+        }
+        let target = targets
+            .into_iter()
+            .filter(|(_, target)| *target > i16::MAX as usize)
+            .map(|(_, target)| target)
+            .max()
+            .expect("missing long jump");
+        assert!(target > i16::MAX as usize);
+    }
+
+    #[test]
     fn if_else_runs_correctly() {
         let src = "fn main()\n  x: int = 5\n  if x > 3\n    pset(0, 0, 3)\n  else\n    pset(0, 0, 1)\n  end\n  flip()\nend";
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         let result = vm.run_until_flip().unwrap();
         assert_eq!(result, VmResult::Flip);
-        assert_eq!(vm.framebuffer[0], 3);
+        assert_eq!(vm.pget(0, 0), 3);
     }
 
     #[test]
@@ -213,7 +243,7 @@ mod tests {
         assert_eq!(result, VmResult::Flip);
         for x in 0..3 {
             for y in 0..3 {
-                assert_eq!(vm.framebuffer[y * 160 + x], 3, "pixel at ({x},{y})");
+                assert_eq!(vm.pget(x, y), 3, "pixel at ({x},{y})");
             }
         }
     }
@@ -225,7 +255,7 @@ mod tests {
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         let result = vm.run_until_flip().unwrap();
         assert_eq!(result, VmResult::Flip);
-        assert_eq!(vm.framebuffer[30], 3);
+        assert_eq!(vm.pget(30, 0), 3);
     }
 
     #[test]

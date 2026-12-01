@@ -428,7 +428,7 @@ mod tests {
             extra: 0x13,
         };
         let bytes = data.to_sfx_bytes();
-        let mut memory = vec![0xAAu8; 0x8000];
+        let mut memory = vec![0xAAu8; crate::config::MEMORY_SIZE];
         write_sfx_memory(&bytes, &mut memory);
         assert_eq!(read_sfx_memory(&memory), bytes);
         assert_eq!(memory[crate::config::SFX_FRAME_TABLE_START], 0xAA);
@@ -445,7 +445,7 @@ mod tests {
         let mut data = SoundData::default();
         data.songs[0].loop_start = 3;
         let bytes = data.to_sfx_bytes();
-        let mut memory = vec![0u8; 0x8000];
+        let mut memory = vec![0u8; crate::config::MEMORY_SIZE];
         write_sfx_memory(&bytes, &mut memory);
         assert_eq!(memory[SFX_LOOP_START_TABLE_START], 3);
         assert_eq!(read_sfx_memory(&memory), bytes);

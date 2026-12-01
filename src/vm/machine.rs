@@ -1,19 +1,18 @@
 use crate::audio::format::loop_range;
 use crate::compiler::bytecode::*;
 use crate::config::{
-    DEFAULT_SFX_SPEED, MAP_HEIGHT, MAP_REGION_START, MAP_WIDTH, MAX_SONG_COUNT, SFX_FRAME_INACTIVE,
-    SFX_FRAME_TABLE_SIZE, SFX_FRAME_TABLE_START, SFX_LOOP_OFF, SFX_LOOP_START_TABLE_SIZE,
-    SFX_LOOP_START_TABLE_START, SFX_REGION_START, SFX_SPEED_TABLE_SIZE, SFX_SPEED_TABLE_START,
-    SPRITE_COUNT, SPRITE_REGION_START, SPRITE_SIZE,
+    DEFAULT_SFX_SPEED, FONT_CHAR_COUNT, FONT_CHAR_HEIGHT, FONT_CHAR_SIZE, FONT_CHAR_WIDTH,
+    FONT_FIRST_CHAR, FONT_REGION_START, MAP_HEIGHT, MAP_REGION_START, MAP_WIDTH, MAX_SONG_COUNT,
+    MEMORY_SIZE, PROGRAM_REGION_END, SCREEN_BUTTONS, SCREEN_HEIGHT, SCREEN_PALT,
+    SCREEN_PREV_BUTTONS, SCREEN_REGION_SIZE, SCREEN_REGION_START, SCREEN_STRIDE, SCREEN_WIDTH,
+    SFX_FRAME_INACTIVE, SFX_FRAME_TABLE_SIZE, SFX_FRAME_TABLE_START, SFX_LOOP_OFF,
+    SFX_LOOP_START_TABLE_SIZE, SFX_LOOP_START_TABLE_START, SFX_REGION_START, SFX_SPEED_TABLE_SIZE,
+    SFX_SPEED_TABLE_START, SPRITE_COUNT, SPRITE_REGION_START, SPRITE_SIZE,
 };
 use crate::render::font::FONT_DATA;
 
 const STACK_LIMIT: usize = 256;
 const CALL_STACK_LIMIT: usize = 64;
-const MEMORY_SIZE: usize = 32768;
-const FB_WIDTH: usize = 160;
-const FB_HEIGHT: usize = 144;
-const FB_SIZE: usize = FB_WIDTH * FB_HEIGHT;
 const CYCLE_LIMIT: u32 = 1_000_000;
 const FP_SCALE: f32 = FP_ONE as f32;
 
@@ -80,10 +79,6 @@ pub struct Vm {
     stack: Vec<i16>,
     call_stack: Vec<CallFrame>,
     pub memory: [u8; MEMORY_SIZE],
-    pub framebuffer: [u8; FB_SIZE],
-    palt_mask: u8,
-    pub buttons: u8,
-    pub prev_buttons: u8,
     string_pool: Vec<String>,
     functions: Vec<FuncEntry>,
     frame_base: usize,
@@ -121,7 +116,7 @@ impl Vm {
         let frame_base = bc.globals_size as usize;
         let frame_size =
             functions[main_idx].n_locals as usize * 2 + functions[main_idx].frame_bytes as usize;
-        if frame_base + frame_size > SPRITE_REGION_START {
+        if frame_base + frame_size > PROGRAM_REGION_END {
             return Err(VmError::FrameOverflow);
         }
 
@@ -131,10 +126,6 @@ impl Vm {
             stack: Vec::with_capacity(STACK_LIMIT),
             call_stack: Vec::with_capacity(CALL_STACK_LIMIT),
             memory: [0; MEMORY_SIZE],
-            framebuffer: [0; FB_SIZE],
-            palt_mask: 1,
-            buttons: 0,
-            prev_buttons: 0,
             string_pool: bc.string_pool.clone(),
             functions,
             frame_base,
@@ -147,6 +138,10 @@ impl Vm {
             current_time: time,
             rng_state: (time * 1_000_000.0) as u32 | 1,
         };
+
+        vm.memory[SCREEN_PALT] = 1;
+        vm.memory[FONT_REGION_START..FONT_REGION_START + FONT_DATA.len()]
+            .copy_from_slice(&FONT_DATA);
 
         // Push initial call frame for main (return_pc = usize::MAX means halt on return)
         vm.call_stack.push(CallFrame {
@@ -464,14 +459,14 @@ impl Vm {
                 self.memory[addr..end].fill(0);
             }
             OP_JUMP => {
-                let offset = self.read_i16();
-                self.pc = (self.pc as isize + offset as isize) as usize;
+                let target = self.read_u16() as usize;
+                self.pc = target;
             }
             OP_JUMP_IF_FALSE => {
-                let offset = self.read_i16();
+                let target = self.read_u16() as usize;
                 let cond = self.pop()?;
                 if cond == 0 {
-                    self.pc = (self.pc as isize + offset as isize) as usize;
+                    self.pc = target;
                 }
             }
             OP_CALL => {
@@ -489,7 +484,7 @@ impl Vm {
                 let code_offset = self.functions[func_idx].code_offset;
                 let new_base = self.frame_base + self.frame_size();
 
-                if new_base + callee_size > SPRITE_REGION_START {
+                if new_base + callee_size > PROGRAM_REGION_END {
                     return Err(VmError::FrameOverflow);
                 }
 
@@ -543,8 +538,10 @@ impl Vm {
                 self.push(c as i16)?;
             }
             OP_CLS => {
-                let col = self.pop()? as u8;
-                self.framebuffer.fill(col & 3);
+                let col = (self.pop()? as u8) & 3;
+                let byte = col | (col << 2) | (col << 4) | (col << 6);
+                self.memory[SCREEN_REGION_START..SCREEN_REGION_START + SCREEN_REGION_SIZE]
+                    .fill(byte);
             }
             OP_LINE => {
                 let col = self.pop()?;
@@ -579,7 +576,7 @@ impl Vm {
             }
             OP_PALT => {
                 let mask = self.pop()?;
-                self.palt_mask = (mask & 0x0F) as u8;
+                self.memory[SCREEN_PALT] = (mask & 0x0F) as u8;
             }
             OP_PRINTS => {
                 let col = self.pop()?;
@@ -607,14 +604,14 @@ impl Vm {
             }
             OP_BTN => {
                 let n = self.pop()? as u8;
-                let pressed = (self.buttons >> (n & 7)) & 1;
+                let pressed = (self.memory[SCREEN_BUTTONS] >> (n & 7)) & 1;
                 self.push(pressed as i16)?;
             }
             OP_BTNP => {
                 let n = self.pop()? as u8;
                 let bit = n & 7;
-                let cur = (self.buttons >> bit) & 1;
-                let prev = (self.prev_buttons >> bit) & 1;
+                let cur = (self.memory[SCREEN_BUTTONS] >> bit) & 1;
+                let prev = (self.memory[SCREEN_PREV_BUTTONS] >> bit) & 1;
                 self.push(if cur != 0 && prev == 0 { 1 } else { 0 })?;
             }
             OP_SFX => {
@@ -624,17 +621,11 @@ impl Vm {
             }
             OP_PEEK => {
                 let addr = self.pop()? as u16 as usize;
-                if addr >= MEMORY_SIZE {
-                    return Err(VmError::OutOfBounds(format!("peek at {addr}")));
-                }
                 self.push(self.memory[addr] as i16)?;
             }
             OP_POKE => {
                 let val = self.pop()?;
                 let addr = self.pop()? as u16 as usize;
-                if addr >= MEMORY_SIZE {
-                    return Err(VmError::OutOfBounds(format!("poke at {addr}")));
-                }
                 self.memory[addr] = val as u8;
             }
             OP_SIN => {
@@ -753,7 +744,7 @@ impl Vm {
                 self.fb_print(&s, x as i32, y as i32, col as u8);
             }
             OP_FLIP => {
-                self.prev_buttons = self.buttons;
+                self.memory[SCREEN_PREV_BUTTONS] = self.memory[SCREEN_BUTTONS];
                 return Ok(VmResult::Flip);
             }
             OP_MGET => {
@@ -805,18 +796,31 @@ impl Vm {
 
     // -- Framebuffer helpers --
 
+    fn screen_index(x: i32, y: i32) -> usize {
+        SCREEN_REGION_START + y as usize * SCREEN_STRIDE + x as usize / 4
+    }
+
     fn fb_pset(&mut self, x: i32, y: i32, col: u8) {
-        if x >= 0 && x < FB_WIDTH as i32 && y >= 0 && y < FB_HEIGHT as i32 {
-            self.framebuffer[y as usize * FB_WIDTH + x as usize] = col & 3;
+        if x >= 0 && x < SCREEN_WIDTH as i32 && y >= 0 && y < SCREEN_HEIGHT as i32 {
+            let index = Self::screen_index(x, y);
+            let shift = ((x as usize & 3) * 2) as u32;
+            let mask = 0b11 << shift;
+            self.memory[index] = (self.memory[index] & !mask) | ((col & 3) << shift);
         }
     }
 
     fn fb_pget(&self, x: i32, y: i32) -> u8 {
-        if x >= 0 && x < FB_WIDTH as i32 && y >= 0 && y < FB_HEIGHT as i32 {
-            self.framebuffer[y as usize * FB_WIDTH + x as usize]
+        if x >= 0 && x < SCREEN_WIDTH as i32 && y >= 0 && y < SCREEN_HEIGHT as i32 {
+            let index = Self::screen_index(x, y);
+            let shift = ((x as usize & 3) * 2) as u32;
+            (self.memory[index] >> shift) & 3
         } else {
             0
         }
+    }
+
+    pub fn pget(&self, x: i32, y: i32) -> u8 {
+        self.fb_pget(x, y)
     }
 
     fn fb_line(&mut self, mut x0: i32, mut y0: i32, x1: i32, y1: i32, col: u8) {
@@ -886,20 +890,21 @@ impl Vm {
             return;
         }
         let base = SPRITE_REGION_START + n as usize * SPRITE_SIZE;
+        let palt_mask = self.memory[SCREEN_PALT];
         for row in 0..8i32 {
             let b0 = self.memory[base + row as usize * 2];
             let b1 = self.memory[base + row as usize * 2 + 1];
             let py = if flip_y { 7 - row } else { row };
             for col in 0..4i32 {
                 let c0 = (b0 >> (6 - col * 2)) & 3;
-                if self.palt_mask & (1 << c0) == 0 {
+                if palt_mask & (1 << c0) == 0 {
                     let px = if flip_x { 7 - col } else { col };
                     self.fb_pset(x + px, y + py, c0);
                 }
             }
             for col in 0..4i32 {
                 let c1 = (b1 >> (6 - col * 2)) & 3;
-                if self.palt_mask & (1 << c1) == 0 {
+                if palt_mask & (1 << c1) == 0 {
                     let sx = 4 + col;
                     let px = if flip_x { 7 - sx } else { sx };
                     self.fb_pset(x + px, y + py, c1);
@@ -923,20 +928,21 @@ impl Vm {
     }
 
     fn fb_print(&mut self, text: &str, mut x: i32, y: i32, color: u8) {
+        let last_char = FONT_FIRST_CHAR + FONT_CHAR_COUNT as u32;
         for ch in text.chars() {
             let code = ch as u32;
-            if (32..=127).contains(&code) {
-                let idx = (code - 32) as usize;
-                for row in 0..6 {
-                    let byte = FONT_DATA[idx * 6 + row];
-                    for col in 0..4 {
+            if (FONT_FIRST_CHAR..last_char).contains(&code) {
+                let idx = (code - FONT_FIRST_CHAR) as usize;
+                for row in 0..FONT_CHAR_HEIGHT {
+                    let byte = self.memory[FONT_REGION_START + idx * FONT_CHAR_SIZE + row];
+                    for col in 0..FONT_CHAR_WIDTH {
                         if (byte >> (7 - col)) & 1 != 0 {
-                            self.fb_pset(x + col, y + row as i32, color);
+                            self.fb_pset(x + col as i32, y + row as i32, color);
                         }
                     }
                 }
             }
-            x += 4;
+            x += FONT_CHAR_WIDTH as i32;
         }
     }
 }
@@ -1371,7 +1377,11 @@ mod tests {
         let bc = make_bc(vec![OP_PUSH_I8, 2, OP_CLS, OP_HALT], 0);
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         vm.run_until_flip().unwrap();
-        assert!(vm.framebuffer.iter().all(|&p| p == 2));
+        assert!(
+            vm.memory[SCREEN_REGION_START..SCREEN_REGION_START + SCREEN_REGION_SIZE]
+                .iter()
+                .all(|&p| p == 0xAA)
+        );
     }
 
     #[test]
@@ -1410,19 +1420,19 @@ mod tests {
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         vm.run_until_flip().unwrap();
         assert_eq!(local(&vm, 0), 3);
-        assert_eq!(vm.framebuffer[3 * FB_WIDTH + 5], 3);
+        assert_eq!(vm.pget(5, 3), 3);
     }
 
     #[test]
     fn jump_if_false() {
-        // Push 0 (false), jump_if_false +N, push_i8 99 (skipped), store_local 0, halt
-        // On false: skip push_i8(99) [2 bytes] + store_local(0) [3 bytes] = 5 bytes
+        // Push 0 (false), jump_if_false to absolute address 9, push_i8 99 (skipped),
+        // store_local 0, halt
         let bc = make_bc(
             vec![
                 OP_PUSH0,
                 OP_JUMP_IF_FALSE,
-                5,
-                0, // offset +5 (skip next 5 bytes)
+                9,
+                0, // absolute target 9 (halt)
                 OP_PUSH_I8,
                 99,
                 OP_STORE_LOCAL,
@@ -1453,7 +1463,7 @@ mod tests {
             1,
         );
         let mut vm = Vm::new(&bc, 0.0).unwrap();
-        vm.buttons = 0b0001_0000; // bit 4 set
+        vm.memory[SCREEN_BUTTONS] = 0b0001_0000; // bit 4 set
         vm.run_until_flip().unwrap();
         assert_eq!(local(&vm, 0), 1);
     }
@@ -1482,6 +1492,65 @@ mod tests {
         vm.run_until_flip().unwrap();
         assert_eq!(local(&vm, 0), 42);
         assert_eq!(vm.memory[100], 42);
+    }
+
+    #[test]
+    fn peek_poke_full_address_space() {
+        let src = "fn main()\n  poke(0x8000u, 42)\n  poke(0xFFFFu, 7)\n  tracei(peek(0x8000u))\n  tracei(peek(0xFFFFu))\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["42".to_string(), "7".to_string()]);
+        assert_eq!(vm.memory[0x8000], 42);
+        assert_eq!(vm.memory[0xFFFF], 7);
+    }
+
+    #[test]
+    fn screen_pixels_are_memory_mapped() {
+        let bc = make_bc(vec![OP_HALT], 0);
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.memory[SCREEN_REGION_START] = 0b11_10_01_00;
+        assert_eq!(vm.pget(0, 0), 0);
+        assert_eq!(vm.pget(1, 0), 1);
+        assert_eq!(vm.pget(2, 0), 2);
+        assert_eq!(vm.pget(3, 0), 3);
+
+        vm.memory[SCREEN_REGION_START + SCREEN_STRIDE + 1] = 0b00_00_00_10;
+        assert_eq!(vm.pget(4, 1), 2);
+    }
+
+    #[test]
+    fn screen_font_is_writable() {
+        let src = "fn main()\n  poke(0x4700u, 0xF0)\n  prints(\" \", 0, 0, 1)\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.pget(0, 0), 1);
+        assert_eq!(vm.pget(3, 0), 1);
+        assert_eq!(vm.pget(4, 0), 0);
+    }
+
+    #[test]
+    fn map_uses_new_dimensions() {
+        let src = "fn main()\n  mset(239, 95, 7)\n  tracei(mget(239, 95))\n  mset(240, 0, 9)\n  tracei(mget(240, 0))\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["7".to_string(), "0".to_string()]);
+        assert_eq!(vm.memory[MAP_REGION_START + 95 * MAP_WIDTH + 239], 7);
+    }
+
+    #[test]
+    fn sprite_383_renders() {
+        let src = "fn main()\n  poke(0x4A00u + 383u * 16u, 0xFF)\n  spr(383, 0, 0, false, false)\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.pget(0, 0), 3);
     }
 
     #[test]
@@ -1577,15 +1646,11 @@ mod tests {
         // Should have 9 white pixels: (0,0)..(2,2)
         for x in 0..3 {
             for y in 0..3 {
-                assert_eq!(
-                    vm.framebuffer[y * FB_WIDTH + x],
-                    3,
-                    "expected pixel at ({x},{y})"
-                );
+                assert_eq!(vm.pget(x, y), 3, "expected pixel at ({x},{y})");
             }
         }
-        // Pixel at (3,0) should OP_NOT be set
-        assert_eq!(vm.framebuffer[3], 0);
+        // Pixel at (3,0) should not be set
+        assert_eq!(vm.pget(3, 0), 0);
     }
 
     #[test]
@@ -1693,92 +1758,92 @@ mod tests {
     fn spr_renders_pixels() {
         // Manually poke sprite 0 data and call spr(0, 10, 20)
         let src =
-            "fn main()\n  poke(12288, 0xFF)\n  poke(12289, 0x00)\n  spr(0, 10, 20, false, false)\n  flip()\nend";
+            "fn main()\n  poke(0x4A00u, 0xFF)\n  poke(0x4A01u, 0x00)\n  spr(0, 10, 20, false, false)\n  flip()\nend";
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         let result = vm.run_until_flip().unwrap();
         assert_eq!(result, VmResult::Flip);
         // First byte 0xFF = four pixels of color 3 (columns 0-3, row 0)
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 10], 3); // (10,20) = color 3
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 11], 3); // (11,20) = color 3
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 12], 3); // (12,20) = color 3
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 13], 3); // (13,20) = color 3
-                                                           // Second byte 0x00 = four transparent pixels (columns 4-7)
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 14], 0); // (14,20) = transparent
+        assert_eq!(vm.pget(10, 20), 3); // (10,20) = color 3
+        assert_eq!(vm.pget(11, 20), 3); // (11,20) = color 3
+        assert_eq!(vm.pget(12, 20), 3); // (12,20) = color 3
+        assert_eq!(vm.pget(13, 20), 3); // (13,20) = color 3
+                                        // Second byte 0x00 = four transparent pixels (columns 4-7)
+        assert_eq!(vm.pget(14, 20), 0); // (14,20) = transparent
     }
 
     #[test]
     fn spr_transparency() {
         // Color 0 should not overwrite existing pixels
-        let src = "fn main()\n  cls(0)\n  pset(10, 20, 2)\n  poke(12288, 0x00)\n  spr(0, 10, 20, false, false)\n  flip()\nend";
+        let src = "fn main()\n  cls(0)\n  pset(10, 20, 2)\n  poke(0x4A00u, 0x00)\n  spr(0, 10, 20, false, false)\n  flip()\nend";
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         vm.run_until_flip().unwrap();
         // pset drew color 2, sprite has color 0, so should not overwrite
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 10], 2);
+        assert_eq!(vm.pget(10, 20), 2);
     }
 
     #[test]
     fn palt_opaque_draws_color_0() {
         // palt(0) makes nothing transparent, so color 0 overwrites
-        let src = "fn main()\n  cls(0)\n  pset(10, 20, 2)\n  poke(12288, 0x00)\n  palt(0)\n  spr(0, 10, 20, false, false)\n  flip()\nend";
+        let src = "fn main()\n  cls(0)\n  pset(10, 20, 2)\n  poke(0x4A00u, 0x00)\n  palt(0)\n  spr(0, 10, 20, false, false)\n  flip()\nend";
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         vm.run_until_flip().unwrap();
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 10], 0);
+        assert_eq!(vm.pget(10, 20), 0);
     }
 
     #[test]
     fn palt_custom_index() {
         // palt(8) makes color 3 transparent and leaves color 0 opaque
-        let src = "fn main()\n  cls(1)\n  poke(12288, 0x0F)\n  palt(8)\n  spr(0, 10, 20, false, false)\n  flip()\nend";
+        let src = "fn main()\n  cls(1)\n  poke(0x4A00u, 0x0F)\n  palt(8)\n  spr(0, 10, 20, false, false)\n  flip()\nend";
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         vm.run_until_flip().unwrap();
         // 0x0F = cols 0,1 color 0 and cols 2,3 color 3
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 10], 0);
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 11], 0);
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 12], 1);
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 13], 1);
+        assert_eq!(vm.pget(10, 20), 0);
+        assert_eq!(vm.pget(11, 20), 0);
+        assert_eq!(vm.pget(12, 20), 1);
+        assert_eq!(vm.pget(13, 20), 1);
     }
 
     #[test]
     fn palt_applies_to_map() {
-        let src = "fn main()\n  cls(2)\n  poke(12288, 0x00)\n  mset(0, 0, 0)\n  palt(0)\n  map(0, 0, 0, 0, 1, 1)\n  flip()\nend";
+        let src = "fn main()\n  cls(2)\n  poke(0x4A00u, 0x00)\n  mset(0, 0, 0)\n  palt(0)\n  map(0, 0, 0, 0, 1, 1)\n  flip()\nend";
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         vm.run_until_flip().unwrap();
-        assert_eq!(vm.framebuffer[0], 0);
+        assert_eq!(vm.pget(0, 0), 0);
     }
 
     #[test]
     fn spr_flip_x() {
         // Row 0 cols 0-3 = color 3, cols 4-7 transparent. flip_x mirrors columns.
         let src =
-            "fn main()\n  poke(12288, 0xFF)\n  poke(12289, 0x00)\n  spr(0, 10, 20, true, false)\n  flip()\nend";
+            "fn main()\n  poke(0x4A00u, 0xFF)\n  poke(0x4A01u, 0x00)\n  spr(0, 10, 20, true, false)\n  flip()\nend";
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         vm.run_until_flip().unwrap();
         // Source cols 0-3 land on dest cols 7-4 (x = 17..14)
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 17], 3);
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 14], 3);
+        assert_eq!(vm.pget(17, 20), 3);
+        assert_eq!(vm.pget(14, 20), 3);
         // Source cols 4-7 (transparent) land on dest cols 3-0 (x = 13..10)
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 13], 0);
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 10], 0);
+        assert_eq!(vm.pget(13, 20), 0);
+        assert_eq!(vm.pget(10, 20), 0);
     }
 
     #[test]
     fn spr_flip_y() {
         // Only row 0 has pixels. flip_y mirrors rows, moving them to row 7.
         let src =
-            "fn main()\n  poke(12288, 0xFF)\n  poke(12289, 0x00)\n  spr(0, 10, 20, false, true)\n  flip()\nend";
+            "fn main()\n  poke(0x4A00u, 0xFF)\n  poke(0x4A01u, 0x00)\n  spr(0, 10, 20, false, true)\n  flip()\nend";
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         vm.run_until_flip().unwrap();
         // Source row 0 lands on dest row 7 (y = 27)
-        assert_eq!(vm.framebuffer[27 * FB_WIDTH + 10], 3);
+        assert_eq!(vm.pget(10, 27), 3);
         // Original top row stays empty
-        assert_eq!(vm.framebuffer[20 * FB_WIDTH + 10], 0);
+        assert_eq!(vm.pget(10, 20), 0);
     }
 
     #[test]

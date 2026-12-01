@@ -6,7 +6,7 @@ use crate::audio::format::{Event, SoundData};
 use crate::audio::notes::{note_parts, NOTE_MAX, NOTE_MIN, NOTE_OFF};
 use crate::config::{
     COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, MAX_SONG_COUNT, MUSIC_CHANNELS, SFX_LOOP_OFF,
-    TILE_WIDTH,
+    TILE_WIDTH, WAVE_TABLE_COUNT,
 };
 use crate::input::{
     is_arrow_modifier_pressed, is_shift_pressed, is_shortcut_modifier_pressed, should_key_fire,
@@ -425,13 +425,14 @@ impl SfxEditor {
                     event.set_volume(next);
                 }
                 _ => {
-                    let current = if event.extra == 0xFF {
-                        16
+                    let count = WAVE_TABLE_COUNT as i32;
+                    let current = if (event.extra as usize) >= WAVE_TABLE_COUNT {
+                        count
                     } else {
-                        (event.extra & 0x0F) as i32
+                        event.extra as i32
                     };
-                    let next = (current + sign * step).rem_euclid(17);
-                    event.extra = if next == 16 { 0xFF } else { next as u8 };
+                    let next = (current + sign * step).rem_euclid(count + 1);
+                    event.extra = if next == count { 0xFF } else { next as u8 };
                 }
             },
             _ => match self.param {
@@ -889,10 +890,10 @@ impl SfxEditor {
             2 => match index {
                 0 => format!("{:02}", event.volume() as u16 + 1),
                 _ => {
-                    if event.extra == 0xFF {
+                    if (event.extra as usize) >= WAVE_TABLE_COUNT {
                         "LIVE".to_string()
                     } else {
-                        format!("{:02}", event.extra & 0x0F)
+                        format!("{:02}", event.extra)
                     }
                 }
             },

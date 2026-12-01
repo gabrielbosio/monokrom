@@ -11,7 +11,7 @@ pub mod peephole;
 pub mod type_check;
 
 /// Maximum size of the serialized bytecode, including strings and function metadata.
-pub const BYTECODE_LIMIT: usize = 32 * 1024;
+pub const BYTECODE_LIMIT: usize = 64 * 1024;
 
 lalrpop_util::lalrpop_mod!(
     #[allow(clippy::all)]
@@ -236,7 +236,7 @@ pub fn compile(source: &str) -> Result<bytecode::Bytecode, Vec<String>> {
     let size = bc.serialize().len();
     if size > BYTECODE_LIMIT {
         return Err(vec![format!(
-            "serialized bytecode exceeds 32KB limit ({size} / {BYTECODE_LIMIT} bytes)"
+            "serialized bytecode exceeds 64KB limit ({size} / {BYTECODE_LIMIT} bytes)"
         )]);
     }
     Ok(bc)
@@ -758,11 +758,11 @@ mod tests {
     fn string_pool_counts_toward_bytecode_limit() {
         let src = format!(
             "fn main()\n  prints(\"{}\", 0, 0, 0)\nend",
-            "x".repeat(40_000)
+            "x".repeat(80_000)
         );
         let errs = super::compile(&src).unwrap_err();
-        assert!(errs[0].contains("serialized bytecode exceeds 32KB limit"));
-        assert!(errs[0].contains("40058"));
+        assert!(errs[0].contains("serialized bytecode exceeds 64KB limit"));
+        assert!(errs[0].contains("80058"));
     }
 
     #[test]
@@ -788,13 +788,13 @@ mod tests {
     #[test]
     fn function_metadata_counts_toward_bytecode_limit() {
         let mut src = String::new();
-        for i in 0..4_000 {
+        for i in 0..8_000 {
             src.push_str(&format!("fn f{i}()\nend\n"));
         }
         src.push_str("fn main()\nend\n");
 
         let errs = super::compile(&src).unwrap_err();
-        assert!(errs[0].contains("serialized bytecode exceeds 32KB limit"));
+        assert!(errs[0].contains("serialized bytecode exceeds 64KB limit"));
     }
 
     #[test]

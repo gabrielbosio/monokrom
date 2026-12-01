@@ -4,7 +4,7 @@ use crate::compiler::ast::{self, BinOp, Expr, ExprKind, Span, TypeExpr, UnaryOp}
 use crate::compiler::bytecode::FP_ONE;
 use crate::compiler::error::CompileError;
 use crate::compiler::hir::*;
-use crate::config::SPRITE_REGION_START;
+use crate::config::PROGRAM_REGION_END;
 
 struct IntrinsicSig {
     op: Intrinsic,
@@ -82,8 +82,8 @@ impl TypeCheckCtx {
             ("btn", Btn, vec![Int], Bool),
             ("btnp", Btnp, vec![Int], Bool),
             ("sfx", Sfx, vec![Int, Int], Void),
-            ("peek", Peek, vec![Int], Int),
-            ("poke", Poke, vec![Int, Int], Void),
+            ("peek", Peek, vec![Uint], Int),
+            ("poke", Poke, vec![Uint, Int], Void),
             ("sin", Sin, vec![Fixed], Fixed),
             ("cos", Cos, vec![Fixed], Fixed),
             ("sqrt", Sqrt, vec![Fixed], Fixed),
@@ -226,10 +226,10 @@ impl TypeCheckCtx {
     fn alloc_global(&mut self, ty: &HirType) -> u16 {
         let addr = self.next_global_addr;
         self.next_global_addr += type_size(ty, &self.structs);
-        if self.next_global_addr as usize > SPRITE_REGION_START {
+        if self.next_global_addr as usize > PROGRAM_REGION_END {
             self.error(format!(
                 "global variables exceed memory limit (0x{:04X} > 0x{:04X})",
-                self.next_global_addr, SPRITE_REGION_START
+                self.next_global_addr, PROGRAM_REGION_END
             ));
         }
         addr
@@ -2064,6 +2064,21 @@ mod tests {
         assert!(errs
             .iter()
             .any(|e| e.message.contains("expected uint, got int")));
+    }
+
+    #[test]
+    fn peek_and_poke_require_uint_addresses() {
+        let _hir = lower("fn main()\n  poke(0x4A00u, 1)\n  tracei(peek(0xFFFFu))\nend");
+
+        let errs = lower_err("fn main()\n  poke(0x4A00, 1)\nend");
+        assert!(errs
+            .iter()
+            .any(|e| e.message.contains("poke arg 1: expected uint, got int")));
+
+        let errs = lower_err("fn main()\n  tracei(peek(1))\nend");
+        assert!(errs
+            .iter()
+            .any(|e| e.message.contains("peek arg 1: expected uint, got int")));
     }
 
     #[test]
