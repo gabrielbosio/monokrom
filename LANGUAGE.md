@@ -386,7 +386,7 @@ Built-in functions that compile to single opcodes.
 - `btn(n: int): bool`: Button held down
 - `btnp(n: int): bool`: Button just pressed
 
-Button mapping:
+Gamepad mapping:
 
 - 0: Left
 - 1: Right
@@ -399,8 +399,8 @@ Button mapping:
 
 ### Memory
 
-- `peek(addr: int): int`: Read byte from memory
-- `poke(addr: int, val: int)`: Write byte to memory
+- `peek(addr: uint): int`: Read byte from memory
+- `poke(addr: uint, val: int)`: Write byte to memory
 - `mget(x: int, y: int): int`: Get sprite index of the map tile at position
 - `mset(x: int, y: int, tile: int)`: Set sprite index of the map tile at position
 
@@ -409,24 +409,32 @@ Memory layout:
 | Address | Size | Contents |
 |---------|------|----------|
 | `0x0000` | 12KB | Program data (globals, locals, storage for call frames) |
-| `0x3000` | 4KB | Sprite data (256 x 8 cols x 8 rows of 2-bit pixels) |
-| `0x4000` | 4KB | Map data (128 x 32 tiles, 1 byte per tile) |
-| `0x5000` | 256 bytes | Wave tables (16 x 32 4-bit samples) |
-| `0x5100` | 256 bytes | Sfx lengths (256 x 1 byte) |
-| `0x5200` | 256 bytes | Sfx current frame (256 x 1 byte) |
-| `0x5300` | 256 bytes | Sfx speeds (256 x 1 byte) |
-| `0x5400` | 256 bytes | Sfx loop start frames (256 x 1 byte) |
-| `0x5500` | 10968 bytes | Sfx frames data (914 x 12 bytes) |
-| `0x7FD8` | 8 bytes | padding |
-| `0x7FE0` | 16 bytes | live wave data |
-| `0x7FF0` | 1 byte | Master volume |
-| `0x7FF1` | 1 byte | Channel panning |
-| `0x7FF2` | 14 bytes | Reserved |
+| `0x3000` | 5760 bytes | Screen (160 x 144 pixels, 2 bpp) |
+| `0x4680` | 1 byte | `palt` mask |
+| `0x4681` | 1 byte | Gamepad current state |
+| `0x4682` | 1 byte | Gamepad previous state |
+| `0x4683` | 125 bytes | Reserved |
+| `0x4700` | 576 bytes | Font (96 chars x 6 bytes) |
+| `0x4940` | 192 bytes | Padding |
+| `0x4A00` | 6KB | Sprite data (384 sprites x 8 x 8 pixels, 2 bpp) |
+| `0x6200` | 23040 bytes | Map data (240 x 96 tiles, 1 byte per tile) |
+| `0xBC00` | 1KB | Wave tables (64 waves x 32 4-bit samples) |
+| `0xC000` | 16 bytes | live wave data |
+| `0xC010` | 1 byte | Master volume |
+| `0xC011` | 1 byte | Channel panning |
+| `0xC012` | 14 bytes | Reserved |
+| `0xC020` | 224 bytes | Padding |
+| `0xC100` | 256 bytes | Sfx lengths (256 sounds x 1 byte) |
+| `0xC200` | 256 bytes | Sfx current frame (256 sounds x 1 byte) |
+| `0xC300` | 256 bytes | Sfx speeds (256 sounds x 1 byte) |
+| `0xC400` | 256 bytes | Sfx loop start frames (256 sounds x 1 byte) |
+| `0xC500` | 15096 bytes | Sfx frames data (1258 frames x 12 bytes) |
+| `0xFFF8` | 8 bytes | Padding |
 
 Peek and poke operate on single bytes. Since `int` is 16-bit (2 bytes, little-endian), reading a full int requires two peeks:
 
 ```
-val = peek(addr) + peek(addr + 1) * 256
+val = peek(addr) + peek(addr + 1u) * 256
 ```
 
 ### Math
