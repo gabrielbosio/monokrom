@@ -114,6 +114,8 @@ impl TypeCheckCtx {
             ("mget", Mget, vec![Int, Int], Int),
             ("mset", Mset, vec![Int, Int, Int], Void),
             ("map", Map, vec![Int, Int, Int, Int, Int, Int], Void),
+            ("save", Save, vec![], Bool),
+            ("load", Load, vec![], Bool),
         ];
         for (name, op, params, ret) in sigs {
             self.intrinsics
@@ -1437,6 +1439,31 @@ mod tests {
     fn intrinsic_wrong_arg_count() {
         let errs = lower_err("cls(0, 1)");
         assert!(errs.iter().any(|e| e.message.contains("expected 1 args")));
+    }
+
+    #[test]
+    fn save_load_return_bool() {
+        let hir = lower("save()\nload()");
+        for stmt in &hir.global_init {
+            match stmt {
+                HirStmt::Expression(expr) => {
+                    assert_eq!(expr.ty, HirType::Bool);
+                    assert!(matches!(expr.kind, HirExprKind::Intrinsic { .. }));
+                }
+                other => panic!("expected expression, got {:?}", other),
+            }
+        }
+    }
+
+    #[test]
+    fn save_load_take_no_args() {
+        let errs = lower_err("save(1)\nload(1)");
+        assert_eq!(
+            errs.iter()
+                .filter(|e| e.message.contains("expected 0 args"))
+                .count(),
+            2
+        );
     }
 
     #[test]

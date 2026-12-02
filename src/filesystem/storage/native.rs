@@ -2,6 +2,8 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+use super::SAVE_FILE;
+
 /// Get the working directory for Monokrom files
 /// - Debug mode: ./fs directory (relative to binary)
 /// - Release mode: ~/.monokrom
@@ -87,6 +89,31 @@ pub fn delete_file(filename: &str) -> io::Result<()> {
     fs::remove_file(path)
 }
 
+/// Read the persisted state file
+pub fn read_save_file() -> io::Result<Vec<u8>> {
+    fs::read(get_working_directory().join(SAVE_FILE))
+}
+
+/// Write the persisted state file
+pub fn write_save_file(bytes: &[u8]) -> io::Result<()> {
+    let dir = get_working_directory();
+
+    if !dir.exists() {
+        fs::create_dir_all(&dir)?;
+    }
+
+    fs::write(dir.join(SAVE_FILE), bytes)
+}
+
+/// Delete the persisted state file
+pub fn clear_save_file() -> io::Result<()> {
+    match fs::remove_file(get_working_directory().join(SAVE_FILE)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Duplicate a file in the working directory
 /// Returns the name of the new file
 pub fn duplicate_file(filename: &str) -> io::Result<String> {
@@ -115,7 +142,9 @@ fn find_next_duplicate_name(filename: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::filesystem::storage::is_valid_filename;
+    use crate::filesystem::storage::{
+        clear_save_file, is_valid_filename, read_save_file, write_save_file, SAVE_TEST_LOCK,
+    };
 
     #[test]
     fn test_is_valid_filename_empty() {
@@ -162,5 +191,25 @@ mod tests {
         assert!(is_valid_filename("..."));
         assert!(is_valid_filename(".hidden"));
         assert!(is_valid_filename("file.name.txt"));
+    }
+
+    #[test]
+    fn save_file_roundtrip() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        clear_save_file().unwrap();
+
+        let data = [0x00, 0x01, 0x7F, 0x80, 0xAB, 0xFF];
+        write_save_file(&data).unwrap();
+        assert_eq!(read_save_file().unwrap(), data);
+
+        clear_save_file().unwrap();
+        assert!(read_save_file().is_err());
+    }
+
+    #[test]
+    fn clear_missing_save_file_is_ok() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        clear_save_file().unwrap();
+        clear_save_file().unwrap();
     }
 }

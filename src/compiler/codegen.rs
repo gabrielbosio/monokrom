@@ -536,4 +536,11 @@ mod tests {
         let bc = compile("fn f(n: uint): uint\n  return rndu(n)\nend");
         assert!(has_opcode(&bc.code, OP_RNDU));
     }
+
+    #[test]
+    fn save_load_use_new_opcodes() {
+        let bc = compile("fn main()\n  save()\n  load()\nend");
+        assert!(has_opcode(&bc.code, OP_SAVE));
+        assert!(has_opcode(&bc.code, OP_LOAD));
+    }
 }

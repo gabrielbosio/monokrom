@@ -1,5 +1,7 @@
 use std::io;
 
+use super::{bytes_to_hex, hex_to_bytes, SAVE_FILE};
+
 const KEY_PREFIX: &str = "mkr:";
 
 fn prefixed(name: &str) -> String {
@@ -43,6 +45,23 @@ pub fn delete_file(filename: &str) -> io::Result<()> {
     let mut storage = quad_storage::STORAGE.lock().unwrap();
     storage.remove(&prefixed(filename));
     Ok(())
+}
+
+/// Read the persisted state file
+pub fn read_save_file() -> io::Result<Vec<u8>> {
+    let content = read_file(SAVE_FILE)?;
+    hex_to_bytes(&content)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid save data"))
+}
+
+/// Write the persisted state file
+pub fn write_save_file(bytes: &[u8]) -> io::Result<()> {
+    write_file(SAVE_FILE, &bytes_to_hex(bytes))
+}
+
+/// Delete the persisted state file
+pub fn clear_save_file() -> io::Result<()> {
+    delete_file(SAVE_FILE)
 }
 
 /// Duplicate a file in LocalStorage

@@ -57,6 +57,8 @@ pub const OP_TRACEU: u8 = 0x79;
 pub const OP_UMIN: u8 = 0x7A;
 pub const OP_UMAX: u8 = 0x7B;
 pub const OP_RNDU: u8 = 0x7C;
+pub const OP_SAVE: u8 = 0x7D;
+pub const OP_LOAD: u8 = 0x7E;
 
 pub const OP_LOAD1: u8 = 0x20;
 pub const OP_LOAD2: u8 = 0x21;
@@ -164,6 +166,8 @@ pub fn intrinsic_opcode(op: Intrinsic) -> u8 {
         Intrinsic::Mget => OP_MGET,
         Intrinsic::Mset => OP_MSET,
         Intrinsic::Map => OP_MAP,
+        Intrinsic::Save => OP_SAVE,
+        Intrinsic::Load => OP_LOAD,
     }
 }
 
@@ -196,6 +200,8 @@ pub fn intrinsic_has_return_value(op: Intrinsic) -> bool {
             | Intrinsic::Minu
             | Intrinsic::Maxu
             | Intrinsic::Mget
+            | Intrinsic::Save
+            | Intrinsic::Load
     )
 }
 
@@ -294,12 +300,14 @@ fn op_name(b: u8) -> Option<&'static str> {
         OP_TRACEU => Some("Traceu"),
         OP_UMIN => Some("UMin"),
         OP_UMAX => Some("UMax"),
+        OP_SAVE => Some("Save"),
+        OP_LOAD => Some("Load"),
         _ => None,
     }
 }
 
 #[cfg(test)]
-const ALL_OPCODES: [u8; 92] = [
+const ALL_OPCODES: [u8; 94] = [
     OP_PUSH0,
     OP_PUSH1,
     OP_PUSH_I8,
@@ -392,6 +400,8 @@ const ALL_OPCODES: [u8; 92] = [
     OP_UMIN,
     OP_UMAX,
     OP_RNDU,
+    OP_SAVE,
+    OP_LOAD,
 ];
 
 #[derive(Debug)]

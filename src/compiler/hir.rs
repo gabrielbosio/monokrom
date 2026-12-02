@@ -77,6 +77,8 @@ pub enum Intrinsic {
     Mget,
     Mset,
     Map,
+    Save,
+    Load,
 }
 
 /// Identity of a local binding. Every declaration, parameter, and loop binding

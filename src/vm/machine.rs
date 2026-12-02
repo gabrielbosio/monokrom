@@ -9,6 +9,7 @@ use crate::config::{
     SFX_LOOP_START_TABLE_SIZE, SFX_LOOP_START_TABLE_START, SFX_REGION_START, SFX_SPEED_TABLE_SIZE,
     SFX_SPEED_TABLE_START, SPRITE_COUNT, SPRITE_REGION_START, SPRITE_SIZE,
 };
+use crate::filesystem;
 use crate::render::font::FONT_DATA;
 
 const STACK_LIMIT: usize = 256;
@@ -81,6 +82,7 @@ pub struct Vm {
     pub memory: [u8; MEMORY_SIZE],
     string_pool: Vec<String>,
     functions: Vec<FuncEntry>,
+    globals_size: usize,
     frame_base: usize,
     func_idx: usize,
     pub halted: bool,
@@ -128,6 +130,7 @@ impl Vm {
             memory: [0; MEMORY_SIZE],
             string_pool: bc.string_pool.clone(),
             functions,
+            globals_size: bc.globals_size as usize,
             frame_base,
             func_idx: main_idx,
             halted: false,
@@ -160,6 +163,20 @@ impl Vm {
             .fill(SFX_LOOP_OFF);
 
         Ok(vm)
+    }
+
+    pub fn save_state(&self) -> bool {
+        filesystem::write_save_file(&self.memory[..self.globals_size]).is_ok()
+    }
+
+    pub fn load_state(&mut self) -> bool {
+        match filesystem::read_save_file() {
+            Ok(data) if data.len() == self.globals_size => {
+                self.memory[..self.globals_size].copy_from_slice(&data);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn sfx_play(&mut self, n: i16, frame: i16) {
@@ -779,6 +796,14 @@ impl Vm {
                     sx as i32, sy as i32, dx as i32, dy as i32, w as i32, h as i32,
                 );
             }
+            OP_SAVE => {
+                let ok = self.save_state();
+                self.push(ok as i16)?;
+            }
+            OP_LOAD => {
+                let ok = self.load_state();
+                self.push(ok as i16)?;
+            }
             _ => return Err(VmError::UnknownOpcode(op)),
         }
         Ok(VmResult::Continue)
@@ -962,6 +987,8 @@ fn format_fixed(val: i16) -> String {
 mod tests {
     use super::*;
     use crate::compiler::compile;
+    use crate::filesystem::storage::SAVE_TEST_LOCK;
+    use crate::filesystem::{clear_save_file, read_save_file, write_save_file};
 
     /// Build a minimal Bytecode with one function (main) from raw bytes.
     fn make_bc(code: Vec<u8>, n_locals: u16) -> Bytecode {
@@ -982,6 +1009,12 @@ mod tests {
     /// Read a value slot from the main frame.
     fn local(vm: &Vm, slot: u16) -> i16 {
         let addr = vm.frame_base + slot as usize * 2;
+        i16::from_le_bytes([vm.memory[addr], vm.memory[addr + 1]])
+    }
+
+    /// Read a value slot from the global segment.
+    fn global(vm: &Vm, slot: u16) -> i16 {
+        let addr = slot as usize * 2;
         i16::from_le_bytes([vm.memory[addr], vm.memory[addr + 1]])
     }
 
@@ -1504,6 +1537,107 @@ mod tests {
         assert_eq!(vm.trace_output, vec!["42".to_string(), "7".to_string()]);
         assert_eq!(vm.memory[0x8000], 42);
         assert_eq!(vm.memory[0xFFFF], 7);
+    }
+
+    #[test]
+    fn save_load_only_restores_globals() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        clear_save_file().unwrap();
+
+        let src = r#"g: array[4] of int
+h: int
+
+fn main()
+  x = 5
+  g[0] = 7
+  h = 9
+  poke(0x8000u, 42)
+  if save()
+    g[0] = 0
+    h = 0
+    x = 6
+    poke(0x8000u, 99)
+    if load()
+      tracei(g[0])
+      tracei(h)
+      tracei(x)
+      tracei(peek(0x8000u))
+    end
+  end
+end"#;
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(
+            vm.trace_output,
+            vec![
+                "7".to_string(),
+                "9".to_string(),
+                "6".to_string(),
+                "99".to_string()
+            ]
+        );
+
+        clear_save_file().unwrap();
+    }
+
+    #[test]
+    fn save_file_contains_only_globals() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        clear_save_file().unwrap();
+
+        let bc = compile("g: array[4] of int\nfn main()\n  save()\nend").unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+
+        let data = read_save_file().unwrap();
+        assert_eq!(data.len(), 8);
+        assert_eq!(data.len(), bc.globals_size as usize);
+
+        clear_save_file().unwrap();
+    }
+
+    #[test]
+    fn load_missing_file_preserves_globals() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        clear_save_file().unwrap();
+
+        let bc = compile("g: int\nfn main()\n  g = 5\n  load()\nend").unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(global(&vm, 0), 5);
+
+        clear_save_file().unwrap();
+    }
+
+    #[test]
+    fn load_wrong_size_preserves_globals() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        clear_save_file().unwrap();
+        write_save_file(&[1, 2, 3]).unwrap();
+
+        let bc = compile("g: int\nfn main()\n  g = 5\n  load()\nend").unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(global(&vm, 0), 5);
+
+        clear_save_file().unwrap();
+    }
+
+    #[test]
+    fn save_load_state_methods() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        clear_save_file().unwrap();
+
+        let bc = compile("g: int\nfn main()\nend").unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.memory[0] = 42;
+        assert!(vm.save_state());
+        vm.memory[0] = 0;
+        assert!(vm.load_state());
+        assert_eq!(vm.memory[0], 42);
+
+        clear_save_file().unwrap();
     }
 
     #[test]

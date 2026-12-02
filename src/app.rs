@@ -837,35 +837,42 @@ impl App {
             self.mode = AppMode::Terminal;
         } else {
             match compiler::compile(&source) {
-                Ok(bc) => match Vm::new(&bc, get_time()) {
-                    Ok(mut vm) => {
-                        vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE]
-                            .copy_from_slice(&self.sprite_editor.data);
-                        vm.memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE]
-                            .copy_from_slice(&self.map_editor.data);
-                        let waves = self.sound_data.to_wave_bytes();
-                        vm.memory[WAVE_TABLE_REGION_START
-                            ..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
-                            .copy_from_slice(&waves);
-                        let sfx = self.sound_data.to_sfx_bytes();
-                        write_sfx_memory(&sfx, &mut vm.memory);
-                        vm.memory[APU_MASTER_VOLUME] = 0xFF;
-                        vm.memory[APU_PANNING] = 0xFF;
-                        vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
-                            .copy_from_slice(&self.sound_data.waves[0]);
-                        self.audio_engine.stop_all();
-                        self.audio_engine.set_data(self.sound_data.clone());
-                        self.audio_engine
-                            .set_apu_state(15, 15, 0xFF, self.sound_data.waves[0]);
-                        self.run_state = Some(vm);
-                        self.run_enter_held = true;
-                        self.mode = AppMode::Running;
+                Ok(bc) => {
+                    if let Err(e) = filesystem::clear_save_file() {
+                        self.terminal
+                            .push_output(&format!("warning: could not clear saved state: {e}"));
                     }
-                    Err(e) => {
-                        self.terminal.push_output(&format!("error: {e}"));
-                        self.mode = AppMode::Terminal;
+                    match Vm::new(&bc, get_time()) {
+                        Ok(mut vm) => {
+                            vm.memory
+                                [SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE]
+                                .copy_from_slice(&self.sprite_editor.data);
+                            vm.memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE]
+                                .copy_from_slice(&self.map_editor.data);
+                            let waves = self.sound_data.to_wave_bytes();
+                            vm.memory[WAVE_TABLE_REGION_START
+                                ..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
+                                .copy_from_slice(&waves);
+                            let sfx = self.sound_data.to_sfx_bytes();
+                            write_sfx_memory(&sfx, &mut vm.memory);
+                            vm.memory[APU_MASTER_VOLUME] = 0xFF;
+                            vm.memory[APU_PANNING] = 0xFF;
+                            vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
+                                .copy_from_slice(&self.sound_data.waves[0]);
+                            self.audio_engine.stop_all();
+                            self.audio_engine.set_data(self.sound_data.clone());
+                            self.audio_engine
+                                .set_apu_state(15, 15, 0xFF, self.sound_data.waves[0]);
+                            self.run_state = Some(vm);
+                            self.run_enter_held = true;
+                            self.mode = AppMode::Running;
+                        }
+                        Err(e) => {
+                            self.terminal.push_output(&format!("error: {e}"));
+                            self.mode = AppMode::Terminal;
+                        }
                     }
-                },
+                }
                 Err(errors) => {
                     for e in &errors {
                         self.terminal.push_output(&format!("error: {e}"));
@@ -891,6 +898,10 @@ impl App {
                 return;
             }
         };
+        if let Err(e) = filesystem::clear_save_file() {
+            self.terminal
+                .push_output(&format!("warning: could not clear saved state: {e}"));
+        }
         let bc_bytes = bc.serialize();
         let mut payload: Vec<u8> = Vec::new();
         payload.extend(&(bc_bytes.len() as u32).to_le_bytes());
