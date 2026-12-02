@@ -498,6 +498,13 @@ Constants are inlined at compile time.
 
 `n < 0` stops all channels and resets all sfx playback states.
 
+### Persistency
+
+- `save(): bool` Copies globals data from memory into save file. Returns `true` if save file was created successfully, `false` otherwise.
+- `load(): bool` Copies save file data into memory as globals. Returns `true` if save file exists, its size matches game global size and it could be read successfully, `false` otherwise.
+
+> *NOTE:* Running or exporting a program deletes its save file.
+
 ## Game Loop
 
 Programs run through a `main()` function. `flip()` presents the screen and yields control until the next frame. A typical game loop:
