@@ -1541,22 +1541,35 @@ impl App {
         self.editor.history.clear();
         self.view.scroll_x = 0;
         self.view.scroll_y = 0;
+        self.search.query.clear();
+        self.search.replace_text.clear();
+        self.search.match_pos = None;
+        self.search.is_replacing = false;
         self.current_filename = filename;
         self.is_modified = false;
         self.highlight_valid = false;
+    }
+
+    fn reset_assets(&mut self) {
+        self.sprite_editor = SpriteEditor::new();
+        self.map_editor = MapEditor::new();
+        self.sound_data = SoundData::default();
+        self.wave_editor = WaveEditor::new();
+        self.sfx_editor = SfxEditor::new();
+        self.audio_engine.stop_all();
     }
 
     fn open_file(&mut self, filename: &str) -> bool {
         match filesystem::read_file(filename) {
             Ok(content) => {
                 let (source, spr, map, waves, sfx) = split_data_sections(&content);
-                self.sprite_editor.data = spr;
-                self.map_editor.data = map;
                 let mut data = SoundData::default();
                 data.set_wave_bytes(&waves);
                 data.set_sfx_bytes(&sfx);
+                self.reset_assets();
+                self.sprite_editor.data = spr;
+                self.map_editor.data = map;
                 self.sound_data = data;
-                self.audio_engine.stop_all();
                 self.audio_engine.set_data(self.sound_data.clone());
                 self.reset_editor(TextBuffer::from_str(source), Some(filename.to_string()));
                 true
@@ -1566,8 +1579,7 @@ impl App {
     }
 
     fn create_new_file(&mut self) {
-        self.sound_data = SoundData::default();
-        self.audio_engine.stop_all();
+        self.reset_assets();
         self.audio_engine.set_data(self.sound_data.clone());
         self.reset_editor(TextBuffer::new(), None);
     }
@@ -2492,7 +2504,7 @@ fn sample_buttons() -> u8 {
     if is_key_down(KeyCode::X) {
         b |= 32;
     }
-    if is_key_down(KeyCode::Enter) {
+    if is_key_down(KeyCode::Enter) || is_key_down(KeyCode::KpEnter) {
         b |= 64;
     }
     if is_key_down(KeyCode::RightShift) {

@@ -1405,6 +1405,26 @@ mod tests {
     }
 
     #[test]
+    fn globals_initialize_in_source_order() {
+        let src = "a: int\na = 5\nb = a\nfn main()\n  tracei(b)\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["5".to_string()]);
+    }
+
+    #[test]
+    fn struct_globals_copy_after_prior_field_writes() {
+        let src = "struct Enemy\n  x: int\nend\na: Enemy\na.x = 10\nb = a\nfn main()\n  tracei(b.x)\n  flip()\nend";
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        let result = vm.run_until_flip().unwrap();
+        assert_eq!(result, VmResult::Flip);
+        assert_eq!(vm.trace_output, vec!["10".to_string()]);
+    }
+
+    #[test]
     fn cls_fills_framebuffer() {
         // cls(2): push 2, OP_CLS, halt
         let bc = make_bc(vec![OP_PUSH_I8, 2, OP_CLS, OP_HALT], 0);

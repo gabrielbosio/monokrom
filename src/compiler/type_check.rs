@@ -15,7 +15,6 @@ struct IntrinsicSig {
 struct GlobalInfo {
     ty: HirType,
     address: u16,
-    init: Option<HirExpr>,
 }
 
 #[derive(Clone)]
@@ -946,12 +945,17 @@ impl TypeCheckCtx {
                 self.globals.insert(
                     name.clone(),
                     GlobalInfo {
-                        ty: hir_ty,
+                        ty: hir_ty.clone(),
                         address: addr,
-                        init: hir_value,
                     },
                 );
-                None
+                hir_value.map(|value| HirStmt::Assign {
+                    target: HirExpr {
+                        kind: HirExprKind::Global(name.clone()),
+                        ty: hir_ty,
+                    },
+                    value,
+                })
             }
             ast::StmtKind::Assign { target, value } => {
                 // Untyped global assignment: `x = 5`
@@ -964,12 +968,17 @@ impl TypeCheckCtx {
                         self.globals.insert(
                             name.clone(),
                             GlobalInfo {
-                                ty,
+                                ty: ty.clone(),
                                 address: addr,
-                                init: Some(hir_value),
                             },
                         );
-                        return None;
+                        return Some(HirStmt::Assign {
+                            target: HirExpr {
+                                kind: HirExprKind::Global(name.clone()),
+                                ty,
+                            },
+                            value: hir_value,
+                        });
                     }
                 }
                 // Re-assignment to existing global, or complex target
@@ -1053,14 +1062,13 @@ pub fn lower_to_hir(module: &ast::Module) -> Result<HirModule, Vec<CompileError>
                 _ => None,
             };
             if let Some(name) = name {
-                if let Some(info) = ctx.globals.get_mut(&name) {
+                if let Some(info) = ctx.globals.get(&name) {
                     // Avoid duplicates
                     if !hir_globals.iter().any(|g: &HirGlobal| g.name == name) {
                         hir_globals.push(HirGlobal {
                             name: name.clone(),
                             ty: info.ty.clone(),
                             address: info.address,
-                            init: info.init.take(),
                         });
                     }
                 }
@@ -1343,6 +1351,19 @@ mod tests {
         lower_to_hir(&module).unwrap_err()
     }
 
+    fn global_init_value<'a>(hir: &'a HirModule, name: &str) -> &'a HirExpr {
+        hir.global_init
+            .iter()
+            .find_map(|stmt| match stmt {
+                HirStmt::Assign { target, value } => match &target.kind {
+                    HirExprKind::Global(target_name) if target_name == name => Some(value),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing initializer for {name}"))
+    }
+
     #[test]
     fn typed_decl_with_value() {
         let hir = lower("x: int = 5");
@@ -1357,6 +1378,24 @@ mod tests {
         assert_eq!(hir.globals.len(), 1);
         assert_eq!(hir.globals[0].name, "x");
         assert_eq!(hir.globals[0].ty, HirType::Int);
+    }
+
+    #[test]
+    fn global_initializers_keep_source_order() {
+        let hir = lower("a: int\na = 5\nb = a");
+        assert_eq!(hir.global_init.len(), 2);
+
+        let HirStmt::Assign { target, value } = &hir.global_init[0] else {
+            panic!("expected assignment");
+        };
+        assert!(matches!(&target.kind, HirExprKind::Global(name) if name == "a"));
+        assert!(matches!(value.kind, HirExprKind::IntLit(5)));
+
+        let HirStmt::Assign { target, value } = &hir.global_init[1] else {
+            panic!("expected assignment");
+        };
+        assert!(matches!(&target.kind, HirExprKind::Global(name) if name == "b"));
+        assert!(matches!(&value.kind, HirExprKind::Global(name) if name == "a"));
     }
 
     #[test]
@@ -1560,12 +1599,12 @@ mod tests {
         assert_eq!(hir.globals[0].ty, HirType::Fixed);
         assert_eq!(hir.globals[1].ty, HirType::Fixed);
         assert!(matches!(
-            hir.globals[0].init.as_ref().map(|e| &e.kind),
-            Some(HirExprKind::FixedLit(v)) if *v == i16::MIN
+            global_init_value(&hir, "a").kind,
+            HirExprKind::FixedLit(v) if v == i16::MIN
         ));
         assert!(matches!(
-            hir.globals[1].init.as_ref().map(|e| &e.kind),
-            Some(HirExprKind::FixedLit(v)) if *v == i16::MAX
+            global_init_value(&hir, "b").kind,
+            HirExprKind::FixedLit(v) if v == i16::MAX
         ));
     }
 
@@ -2155,12 +2194,12 @@ mod tests {
         assert_eq!(hir.globals[0].ty, HirType::Uint);
         assert_eq!(hir.globals[1].ty, HirType::Uint);
         assert!(matches!(
-            hir.globals[0].init.as_ref().map(|e| &e.kind),
-            Some(HirExprKind::UintLit(0))
+            global_init_value(&hir, "a").kind,
+            HirExprKind::UintLit(0)
         ));
         assert!(matches!(
-            hir.globals[1].init.as_ref().map(|e| &e.kind),
-            Some(HirExprKind::UintLit(65535))
+            global_init_value(&hir, "b").kind,
+            HirExprKind::UintLit(65535)
         ));
     }
 

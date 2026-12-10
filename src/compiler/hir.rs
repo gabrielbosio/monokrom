@@ -196,7 +196,6 @@ pub struct HirGlobal {
     pub name: String,
     pub ty: HirType,
     pub address: u16,
-    pub init: Option<HirExpr>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

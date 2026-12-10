@@ -106,26 +106,6 @@ impl MapEditor {
                 self.cursor_y = self.cursor_y.clamp(self.viewport_y, max_y);
             }
         }
-        if self.peeking {
-            self.painting = false;
-            let max_x = (MAP_WIDTH as u16).saturating_sub(PEEK_TILES_X);
-            let max_y = (MAP_HEIGHT as u16).saturating_sub(PEEK_TILES_Y);
-            let step: u16 = if is_shift_pressed() { 8 } else { 1 };
-            if is_key_pressed(KeyCode::Left) {
-                self.viewport_x = self.viewport_x.saturating_sub(step);
-            }
-            if is_key_pressed(KeyCode::Right) {
-                self.viewport_x = (self.viewport_x + step).min(max_x);
-            }
-            if is_key_pressed(KeyCode::Up) {
-                self.viewport_y = self.viewport_y.saturating_sub(step);
-            }
-            if is_key_pressed(KeyCode::Down) {
-                self.viewport_y = (self.viewport_y + step).min(max_y);
-            }
-            return MapEditorOutput::none();
-        }
-
         let modifier = is_shortcut_modifier_pressed();
         let shift = is_shift_pressed();
 
@@ -145,6 +125,26 @@ impl MapEditor {
             && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter))
         {
             return MapEditorOutput::action(MapEditorAction::Run);
+        }
+
+        if self.peeking {
+            self.painting = false;
+            let max_x = (MAP_WIDTH as u16).saturating_sub(PEEK_TILES_X);
+            let max_y = (MAP_HEIGHT as u16).saturating_sub(PEEK_TILES_Y);
+            let step: u16 = if shift { 8 } else { 1 };
+            if is_key_pressed(KeyCode::Left) {
+                self.viewport_x = self.viewport_x.saturating_sub(step);
+            }
+            if is_key_pressed(KeyCode::Right) {
+                self.viewport_x = (self.viewport_x + step).min(max_x);
+            }
+            if is_key_pressed(KeyCode::Up) {
+                self.viewport_y = self.viewport_y.saturating_sub(step);
+            }
+            if is_key_pressed(KeyCode::Down) {
+                self.viewport_y = (self.viewport_y + step).min(max_y);
+            }
+            return MapEditorOutput::none();
         }
 
         if is_arrow_modifier_pressed() {
@@ -167,7 +167,7 @@ impl MapEditor {
             return MapEditorOutput::none();
         }
 
-        let fast = is_shift_pressed();
+        let fast = shift;
         let step: u16 = if fast { 8 } else { 1 };
 
         let mut moved = false;

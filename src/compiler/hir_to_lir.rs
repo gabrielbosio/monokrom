@@ -1296,24 +1296,8 @@ fn lower_function(module: &HirModule, func: &HirFunc) -> LirFunc {
         ctx.write_local(p.id, &p.ty, v);
     }
 
-    // If this is main(), inline global initializers first
+    // If this is main(), inline top-level initialization in source order.
     if func.name == "main" {
-        // Global inits with explicit init values
-        for g in &module.globals {
-            if let Some(init) = &g.init {
-                if ctx.is_compound(&g.ty) {
-                    let addr = ctx.emit(LirInst::GlobalAddr(g.address));
-                    let size = ctx.type_size(&g.ty);
-                    ctx.lower_compound_value_into(init, addr, size);
-                } else {
-                    let val = ctx.lower_expr(init);
-                    let addr = ctx.emit(LirInst::GlobalAddr(g.address));
-                    let size = ctx.type_size(&g.ty) as u8;
-                    ctx.emit(LirInst::Store { addr, val, size });
-                }
-            }
-        }
-        // global_init statements
         ctx.lower_stmts(&module.global_init);
     }
 

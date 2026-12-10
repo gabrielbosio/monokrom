@@ -41,6 +41,7 @@ fn classify(token: &Token) -> CharStyle {
         | Token::Not
         | Token::Break
         | Token::Continue
+        | Token::Ref
         | Token::Array
         | Token::Of
         | Token::Int
@@ -145,5 +146,15 @@ mod tests {
             let styles = highlight(source);
             assert!(styles.iter().all(|s| *s == CharStyle::Keyword));
         }
+    }
+
+    #[test]
+    fn ref_keyword_is_highlighted() {
+        let styles = highlight("ref x");
+        assert_eq!(styles[0], CharStyle::Keyword);
+        assert_eq!(styles[1], CharStyle::Keyword);
+        assert_eq!(styles[2], CharStyle::Keyword);
+        assert_eq!(styles[3], CharStyle::Normal);
+        assert_eq!(styles[4], CharStyle::Normal);
     }
 }
