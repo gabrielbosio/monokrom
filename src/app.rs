@@ -753,7 +753,7 @@ impl App {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if is_key_pressed(KeyCode::V) {
-                    if let Some(text) = try_read_system_clipboard() {
+                    if let Some(text) = operations::read_system_clipboard() {
                         self.paste_cache = Some(text);
                     }
                 }
@@ -1037,22 +1037,14 @@ impl App {
             EditorAction::Find => {
                 self.search.is_replacing = false;
                 self.mode = AppMode::FindDialog;
-                let initial = find_initial_text(
-                    &self.editor.selection,
-                    &self.editor.cursor,
-                    &self.editor.buffer,
-                );
-                self.input_dialog.show_with_text("Find:", &initial);
+                let initial = find_initial_text(&self.editor.selection, &self.editor.buffer);
+                self.input_dialog.show_with_text_selected("Find:", &initial);
             }
             EditorAction::Replace => {
                 self.search.is_replacing = true;
                 self.mode = AppMode::FindDialog;
-                let initial = find_initial_text(
-                    &self.editor.selection,
-                    &self.editor.cursor,
-                    &self.editor.buffer,
-                );
-                self.input_dialog.show_with_text("Find:", &initial);
+                let initial = find_initial_text(&self.editor.selection, &self.editor.buffer);
+                self.input_dialog.show_with_text_selected("Find:", &initial);
             }
             EditorAction::GoToLine => {
                 let line = self.editor.cursor.line() + 1;
@@ -1065,7 +1057,10 @@ impl App {
     }
 
     fn update_save_dialog(&mut self) {
-        let Some(result) = self.input_dialog.update() else {
+        let Some(result) = self
+            .input_dialog
+            .update(&mut self.clipboard, &mut self.paste_cache)
+        else {
             return;
         };
         let filename = match result {
@@ -1227,7 +1222,10 @@ impl App {
     }
 
     fn update_find_dialog(&mut self) {
-        if let Some(result) = self.input_dialog.update() {
+        if let Some(result) = self
+            .input_dialog
+            .update(&mut self.clipboard, &mut self.paste_cache)
+        {
             match result {
                 DialogResult::Confirm(query) => {
                     self.search.query = query;
@@ -1249,7 +1247,10 @@ impl App {
     }
 
     fn update_replace_dialog(&mut self) {
-        if let Some(result) = self.input_dialog.update() {
+        if let Some(result) = self
+            .input_dialog
+            .update(&mut self.clipboard, &mut self.paste_cache)
+        {
             match result {
                 DialogResult::Confirm(replacement) => {
                     self.search.replace_text = replacement;
@@ -1265,7 +1266,10 @@ impl App {
     }
 
     fn update_goto_line_dialog(&mut self) {
-        if let Some(result) = self.input_dialog.update() {
+        if let Some(result) = self
+            .input_dialog
+            .update(&mut self.clipboard, &mut self.paste_cache)
+        {
             match result {
                 DialogResult::Confirm(input) => {
                     let input = input.trim();
@@ -2371,11 +2375,10 @@ impl App {
     }
 }
 
-fn find_initial_text(selection: &Selection, cursor: &Cursor, buffer: &TextBuffer) -> String {
+fn find_initial_text(selection: &Selection, buffer: &TextBuffer) -> String {
     match selection.get_text(buffer) {
         Some(text) if !text.contains('\n') => text,
-        Some(_) => String::new(),
-        None => cursor.word_at(buffer).unwrap_or_default(),
+        _ => String::new(),
     }
 }
 
@@ -2464,24 +2467,6 @@ fn parse_hex_section(hex: &str, buf: &mut [u8]) {
             i += 2;
         }
     }
-}
-
-/// Read the system clipboard with a short timeout, on a worker thread.
-///
-/// arboard on X11 can block indefinitely when our process owns the clipboard, so a fresh
-/// instance is used inside a thread and the main loop drops the result if it takes too long.
-#[cfg(not(target_arch = "wasm32"))]
-fn try_read_system_clipboard() -> Option<String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let text = arboard::Clipboard::new()
-            .ok()
-            .and_then(|mut cb| cb.get_text().ok());
-        let _ = tx.send(text);
-    });
-    rx.recv_timeout(std::time::Duration::from_millis(100))
-        .ok()
-        .flatten()
 }
 
 fn sample_buttons() -> u8 {
@@ -2573,9 +2558,8 @@ mod tests {
         let mut selection = Selection::new();
         selection.start(CursorPosition::new(0, 0));
         selection.cursor = CursorPosition::new(0, 5);
-        let cursor = Cursor::new();
 
-        assert_eq!(find_initial_text(&selection, &cursor, &buffer), "hello");
+        assert_eq!(find_initial_text(&selection, &buffer), "hello");
     }
 
     #[test]
@@ -2584,28 +2568,15 @@ mod tests {
         let mut selection = Selection::new();
         selection.start(CursorPosition::new(0, 3));
         selection.cursor = CursorPosition::new(1, 3);
-        let cursor = Cursor::new();
 
-        assert_eq!(find_initial_text(&selection, &cursor, &buffer), "");
+        assert_eq!(find_initial_text(&selection, &buffer), "");
     }
 
     #[test]
-    fn find_initial_text_uses_word_without_selection() {
+    fn find_initial_text_is_empty_without_selection() {
         let buffer = TextBuffer::from_str("hello world");
         let selection = Selection::new();
-        let mut cursor = Cursor::new();
-        cursor.set_position(0, 8);
 
-        assert_eq!(find_initial_text(&selection, &cursor, &buffer), "world");
-    }
-
-    #[test]
-    fn find_initial_text_is_empty_without_selection_or_word() {
-        let buffer = TextBuffer::from_str("hello  world");
-        let selection = Selection::new();
-        let mut cursor = Cursor::new();
-        cursor.set_position(0, 6);
-
-        assert_eq!(find_initial_text(&selection, &cursor, &buffer), "");
+        assert_eq!(find_initial_text(&selection, &buffer), "");
     }
 }

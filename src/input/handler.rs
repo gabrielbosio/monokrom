@@ -90,15 +90,19 @@ pub fn should_key_fire(key: KeyCode, with_modifier: bool) -> bool {
     true
 }
 
-// Ctrl + letter bindings (single-fire, no repeat).
+// Ctrl + letter bindings for text editing (single-fire, no repeat).
 // On WASM, these are triggered by Alt instead (see is_shortcut_modifier_pressed).
-const MODIFIER_BINDINGS: &[(KeyCode, EditorAction)] = &[
-    (KeyCode::S, EditorAction::Save),
-    (KeyCode::O, EditorAction::Open),
-    (KeyCode::N, EditorAction::New),
+const TEXT_MODIFIER_BINDINGS: &[(KeyCode, EditorAction)] = &[
     (KeyCode::X, EditorAction::Cut),
     (KeyCode::C, EditorAction::Copy),
     (KeyCode::A, EditorAction::SelectAll),
+];
+
+// Ctrl + letter bindings for editor commands (single-fire, no repeat).
+const EDITOR_MODIFIER_BINDINGS: &[(KeyCode, EditorAction)] = &[
+    (KeyCode::S, EditorAction::Save),
+    (KeyCode::O, EditorAction::Open),
+    (KeyCode::N, EditorAction::New),
     (KeyCode::F, EditorAction::Find),
     (KeyCode::R, EditorAction::Replace),
     (KeyCode::L, EditorAction::GoToLine),
@@ -199,7 +203,11 @@ pub fn get_editor_action() -> Option<EditorAction> {
             refresh_cmd_timer();
             return Some(action);
         }
-        if let Some(action) = check_pressed(MODIFIER_BINDINGS) {
+        if let Some(action) = check_pressed(TEXT_MODIFIER_BINDINGS) {
+            refresh_cmd_timer();
+            return Some(action);
+        }
+        if let Some(action) = check_pressed(EDITOR_MODIFIER_BINDINGS) {
             refresh_cmd_timer();
             return Some(action);
         }
@@ -289,24 +297,100 @@ pub fn get_editor_action() -> Option<EditorAction> {
     None
 }
 
-/// Process keyboard input for dialogs
+/// Process keyboard input for dialog text fields.
+///
+/// Mirrors the code editor's text editing actions, minus editor-only commands.
 pub fn get_dialog_action() -> Option<EditorAction> {
     if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
+        drain_char_queue();
         return Some(EditorAction::DialogConfirm);
     }
     if is_key_pressed(KeyCode::Escape) {
+        drain_char_queue();
         return Some(EditorAction::DialogCancel);
     }
 
-    // For text input in dialogs
-    if !is_modifier_pressed() {
-        if let Some(c) = get_char_pressed() {
-            if (' '..='~').contains(&c) {
-                return Some(EditorAction::InsertChar(c));
-            }
+    let modifier = is_modifier_pressed();
+    let shift = is_shift_pressed();
+    let shortcut_mod = is_shortcut_modifier_pressed();
+
+    // macOS: Alt/Option for word ops (standard macOS convention, Ctrl+Arrow is intercepted by OS)
+    // Linux/Windows: Ctrl for word ops
+    // WASM: Alt for word ops
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
+    let alt = false;
+    #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
+    let alt = is_alt_pressed();
+
+    // Letter-key shortcuts: Alt on WASM, Ctrl on native
+    #[cfg(not(target_arch = "wasm32"))]
+    let shortcut_only = shortcut_mod && !shift;
+    #[cfg(target_arch = "wasm32")]
+    let shortcut_only = shortcut_mod && !shift && !modifier;
+
+    if shortcut_only {
+        if let Some(action) = check_repeating(MODIFIER_REPEAT_BINDINGS, true) {
+            refresh_cmd_timer();
+            return Some(action);
         }
-        if is_key_pressed(KeyCode::Backspace) {
-            return Some(EditorAction::Backspace);
+        if let Some(action) = check_pressed(TEXT_MODIFIER_BINDINGS) {
+            refresh_cmd_timer();
+            return Some(action);
+        }
+        // Linux/Windows: Ctrl+Arrow/Backspace/Delete for word operations
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
+        if let Some(action) = check_repeating(ALT_BINDINGS, true) {
+            return Some(action);
+        }
+    }
+
+    // Shift + shortcut + Z for Redo (alternative)
+    #[cfg(not(target_arch = "wasm32"))]
+    let redo_alt = shortcut_mod && shift && is_key_pressed(KeyCode::Z);
+    #[cfg(target_arch = "wasm32")]
+    let redo_alt = shortcut_mod && shift && !modifier && is_key_pressed(KeyCode::Z);
+    if redo_alt {
+        drain_char_queue();
+        refresh_cmd_timer();
+        return Some(EditorAction::Redo);
+    }
+
+    // Word select: Ctrl+Shift on Linux/Windows, Shift+Alt on WASM/macOS
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
+    if modifier && shift {
+        if let Some(action) = check_repeating(SHIFT_ALT_BINDINGS, true) {
+            return Some(action);
+        }
+    }
+
+    if shift && alt && !modifier {
+        if let Some(action) = check_repeating(SHIFT_ALT_BINDINGS, false) {
+            return Some(action);
+        }
+    }
+
+    if alt && !modifier && !shift {
+        if let Some(action) = check_repeating(ALT_BINDINGS, false) {
+            return Some(action);
+        }
+    }
+
+    if shift && !modifier && !alt {
+        if let Some(action) = check_repeating(SHIFT_BINDINGS, false) {
+            return Some(action);
+        }
+    }
+
+    if !modifier && !alt && !shift {
+        if let Some(action) = check_repeating(PLAIN_BINDINGS, false) {
+            return Some(action);
+        }
+    }
+
+    // Text input - check for typed characters
+    if let Some(c) = get_char_pressed() {
+        if !modifier && (' '..='~').contains(&c) {
+            return Some(EditorAction::InsertChar(c));
         }
     }
 

@@ -9,6 +9,24 @@ pub type Clipboard = Option<arboard::Clipboard>;
 #[cfg(target_arch = "wasm32")]
 pub type Clipboard = Option<String>;
 
+/// Read the system clipboard with a short timeout, on a worker thread.
+///
+/// arboard on X11 can block indefinitely when our process owns the clipboard, so a fresh
+/// instance is used inside a thread and the caller drops the result if it takes too long.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_system_clipboard() -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let text = arboard::Clipboard::new()
+            .ok()
+            .and_then(|mut cb| cb.get_text().ok());
+        let _ = tx.send(text);
+    });
+    rx.recv_timeout(std::time::Duration::from_millis(100))
+        .ok()
+        .flatten()
+}
+
 /// If a selection is active, save undo state, delete the selected range, reposition cursor, and
 /// clear the selection. Returns true if a selection was deleted.
 fn delete_selection(
