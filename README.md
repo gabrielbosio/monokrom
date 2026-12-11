@@ -81,11 +81,11 @@ This section shows how to navigate through each screen. Depending on the screen,
 - **Ctrl+Arrow** move spritesheet cursor by 1 tile
 - **Ctrl+Shift+Arrow** move spritesheet cursor by 4 tiles
 - **Ctrl+Z** undo, **Ctrl+Y** redo
-- **Ctrl+C/V** copy/paste sprite
+- **Ctrl+C/V** copy/paste selected sprites
 - **Ctrl+S** save
 - **F** flip horizontal, **Shift+F** flip vertical
 - **Shift+Arrow** shift sprite contents
-- **Delete** clear sprite
+- **Delete** clear selected sprites
 - **+/=** zoom in
 - **-** zoom out
 
@@ -109,6 +109,8 @@ This section shows how to navigate through each screen. Depending on the screen,
 - **Up/Down** increase/decrease selected sample amplitude by 1
 - **Shift+Up/Down** increase/decrease selected sample amplitude by 4
 - **Ctrl+Left/Right** switch current wave
+- **Delete** clear current wave
+- **Ctrl+C/V** copy/paste current wave
 - **Ctrl+Z** undo, **Ctrl+Y** redo
 - **Ctrl+S** save
 - **Space** play/stop

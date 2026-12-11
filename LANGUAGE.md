@@ -30,7 +30,7 @@ end
 - `str`: Immutable string.
 - `void`: For functions that return nothing.
 
-A literal that does not fit its type is a compile error. At runtime, arithmetic wraps around on overflow.
+A literal that is out of its type range is a compile error. At runtime, arithmetic wraps around on overflow.
 
 Integer literals support decimal, hexadecimal, binary, and octal:
 
@@ -459,7 +459,7 @@ val = peek(addr) + peek(addr + 1u) * 256
 - `utoi(x: uint): int`: Unsigned integer to signed integer. The `uint` must fit the `int` range or the result wraps.
 - `utof(x: uint): fixed`: Unsigned integer to fixed-point. The `uint` must fit the `fixed` range or the result wraps.
 - `ftoi(x: fixed): int`: Fixed-point to signed integer, rounding down.
-- `ftou(x: fixed): uint`: Fixed-point to unsigned integer, rounding down.
+- `ftou(x: fixed): uint`: Fixed-point to unsigned integer, rounding down to signed integer before converting to unsigned.
 
 ### Constants
 
@@ -503,7 +503,7 @@ Constants are inlined at compile time.
 - `save(): bool` Copies globals data from memory into save file. Returns `true` if save file was created successfully, `false` otherwise.
 - `load(): bool` Copies save file data into memory as globals. Returns `true` if save file exists, its size matches game global size and it could be read successfully, `false` otherwise.
 
-> *NOTE:* Running or exporting a program deletes its save file.
+> *NOTE:* Running or exporting a program from the editor deletes its save file.
 
 ## Game Loop
 
