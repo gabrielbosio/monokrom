@@ -1329,11 +1329,12 @@ fn always_returns(stmts: &[HirStmt]) -> bool {
 /// can report it instead of silently saturating.
 fn parse_fixed(s: &str) -> Option<i16> {
     let val: f64 = s.parse().ok()?;
-    let scaled = (val * FP_ONE as f64).round();
-    if scaled < i16::MIN as f64 || scaled > i16::MAX as f64 {
+    let min = i16::MIN as f64 / FP_ONE as f64;
+    let max = i16::MAX as f64 / FP_ONE as f64;
+    if !val.is_finite() || val < min || val > max {
         return None;
     }
-    Some(scaled as i16)
+    Some((val * FP_ONE as f64).round() as i16)
 }
 
 #[cfg(test)]
@@ -1588,8 +1589,10 @@ mod tests {
     #[test]
     fn fixed_literal_at_range_edge() {
         assert_eq!(parse_fixed("127.99609375"), Some(i16::MAX));
-        // Rounds down into range instead of overflowing
-        assert_eq!(parse_fixed("127.998"), Some(i16::MAX));
+        assert_eq!(parse_fixed("127.99609374999999"), Some(i16::MAX));
+        // Values above the type range are rejected before rounding
+        assert_eq!(parse_fixed("127.9961"), None);
+        assert_eq!(parse_fixed("127.998"), None);
         assert_eq!(parse_fixed("128.0"), None);
     }
 
@@ -1611,6 +1614,12 @@ mod tests {
     #[test]
     fn fixed_literal_out_of_range_error() {
         let errs = lower_err("fn f()\n  x = 300.0\nend");
+        assert!(errs.iter().any(|e| e.message.contains("out of range")));
+    }
+
+    #[test]
+    fn fixed_literal_above_max_errors_before_rounding() {
+        let errs = lower_err("fn f()\n  x = 127.998\nend");
         assert!(errs.iter().any(|e| e.message.contains("out of range")));
     }
 
