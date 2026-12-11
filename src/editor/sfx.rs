@@ -17,13 +17,13 @@ const UNDO_LIMIT: usize = 16;
 const VISIBLE_FRAMES: usize = 12;
 const HEADER_Y: f32 = 0.0;
 const HEADER2_Y: f32 = 6.0;
-const LOOP_Y: f32 = 18.0;
-const ROWS_Y: f32 = 24.0;
+const LOOP_Y: f32 = 24.0;
+const ROWS_Y: f32 = 36.0;
 const ROW_HEIGHT: f32 = 6.0;
 const CELL_WIDTH: f32 = 12.0;
 const CELLS_X: f32 = 12.0;
-const SCROLLBAR_Y: f32 = 49.0;
-const INFO_Y: f32 = 54.0;
+const SCROLLBAR_Y: f32 = 61.0;
+const INFO_Y: f32 = 72.0;
 const CH_NAMES: [&str; MUSIC_CHANNELS] = ["P1", "P2", "WV", "NS"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -690,12 +690,12 @@ impl SfxEditor {
 
     fn draw_header(&self, data: &SoundData, helpers: &DrawHelpers) {
         let song = &data.songs[self.song as usize];
-        let free = data.unused_frames().min(999);
+        let free = data.unused_frames();
         let sfx = format!("SFX {:03}", self.song);
         let spd = format!("SPD {:03}", song.speed);
         let len = format!("LEN {:03}", song.frames.len());
         let frm = format!("FRM {:03}", self.frame);
-        let fre = format!("FREE {:03}", free);
+        let fre = format!("FREE {:04}", free);
         let loop_field = if song.loop_enabled() {
             format!("LOOP {:03}", song.loop_start)
         } else {
@@ -723,10 +723,11 @@ impl SfxEditor {
     fn draw_body(&self, data: &SoundData, helpers: &DrawHelpers) {
         let length = self.length(data);
         let tw = TILE_WIDTH as f32;
+        let focused = !self.header_focus;
         self.draw_loop_lane(data, helpers);
         for (channel, name) in CH_NAMES.iter().enumerate() {
             let y = ROWS_Y + channel as f32 * ROW_HEIGHT;
-            let name_color = if channel == self.channel {
+            let name_color = if focused && channel == self.channel {
                 COLOR_WHITE
             } else {
                 COLOR_LIGHT_GRAY
@@ -739,7 +740,7 @@ impl SfxEditor {
                 }
                 let x = CELLS_X + visible as f32 * CELL_WIDTH;
                 let color = if channel == self.channel {
-                    if frame == self.frame as usize {
+                    if focused && frame == self.frame as usize {
                         COLOR_WHITE
                     } else {
                         COLOR_LIGHT_GRAY
@@ -781,30 +782,32 @@ impl SfxEditor {
 
     fn draw_loop_lane(&self, data: &SoundData, helpers: &DrawHelpers) {
         let song = &data.songs[self.song as usize];
-        let color = if song.loop_enabled() {
+        let label_color = if song.loop_enabled() {
             COLOR_WHITE
         } else {
             COLOR_LIGHT_GRAY
         };
-        draw_text(helpers, 0.0, LOOP_Y, "LP", color);
-        if song.loop_range().is_none() {
+        draw_text(helpers, 0.0, LOOP_Y, "LP", label_color);
+        let length = song.frames.len();
+        if length == 0 {
             return;
         }
-        let last = song.frames.len() - 1;
-        let start_x = loop_marker_x(song.loop_start as usize, self.scroll_frame);
-        let end_x = loop_marker_x(last, self.scroll_frame);
+        let last = length - 1;
         let tw = TILE_WIDTH as f32;
-        if song.loop_start as usize == last {
-            if let Some(x) = start_x {
-                helpers.draw_char('S', x, LOOP_Y, COLOR_WHITE);
-                helpers.draw_char('E', x + 2.0 * tw, LOOP_Y, COLOR_WHITE);
+        for visible in 0..VISIBLE_FRAMES {
+            let frame = self.scroll_frame as usize + visible;
+            if frame >= length {
+                break;
             }
-        } else {
-            if let Some(x) = start_x {
-                helpers.draw_char('S', x, LOOP_Y, COLOR_WHITE);
-            }
-            if let Some(x) = end_x {
-                helpers.draw_char('E', x + 2.0 * tw, LOOP_Y, COLOR_WHITE);
+            let x = CELLS_X + visible as f32 * CELL_WIDTH;
+            let text = loop_cell_text(frame, song.loop_start, last);
+            for (index, c) in text.chars().enumerate() {
+                let color = if c == 'S' || c == 'E' {
+                    COLOR_WHITE
+                } else {
+                    COLOR_LIGHT_GRAY
+                };
+                helpers.draw_char(c, x + index as f32 * tw, LOOP_Y, color);
             }
         }
     }
@@ -1050,12 +1053,15 @@ fn draw_text(helpers: &DrawHelpers, x: f32, y: f32, text: &str, color: Color) {
     }
 }
 
-fn loop_marker_x(frame: usize, scroll: u16) -> Option<f32> {
-    let first = scroll as usize;
-    if frame < first || frame >= first + VISIBLE_FRAMES {
-        return None;
-    }
-    Some(CELLS_X + (frame - first) as f32 * CELL_WIDTH)
+fn loop_cell_text(frame: usize, loop_start: u8, last: usize) -> String {
+    let enabled = loop_start != SFX_LOOP_OFF;
+    let start = enabled && frame == loop_start as usize;
+    let end = enabled && frame == last;
+    format!(
+        "{} {}",
+        if start { 'S' } else { '.' },
+        if end { 'E' } else { '.' }
+    )
 }
 
 #[cfg(test)]
@@ -1212,12 +1218,12 @@ mod tests {
     }
 
     #[test]
-    fn loop_markers_align_with_visible_cells() {
-        assert_eq!(loop_marker_x(0, 0), Some(CELLS_X));
-        assert_eq!(loop_marker_x(7, 0), Some(CELLS_X + 7.0 * CELL_WIDTH));
-        assert_eq!(loop_marker_x(12, 0), None);
-        assert_eq!(loop_marker_x(12, 12), Some(CELLS_X));
-        assert_eq!(loop_marker_x(11, 12), None);
+    fn loop_cells_show_start_and_end_markers() {
+        assert_eq!(loop_cell_text(0, SFX_LOOP_OFF, 3), ". .");
+        assert_eq!(loop_cell_text(0, 1, 3), ". .");
+        assert_eq!(loop_cell_text(1, 1, 3), "S .");
+        assert_eq!(loop_cell_text(3, 1, 3), ". E");
+        assert_eq!(loop_cell_text(3, 3, 3), "S E");
     }
 
     #[test]
