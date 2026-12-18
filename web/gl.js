@@ -1462,6 +1462,8 @@ var importObject = {
     }
 };
 
+globalThis.__mkr_imports_env = importObject.env;
+
 
 function register_plugins(plugins) {
     if (plugins == undefined)
@@ -1508,74 +1510,34 @@ function miniquad_add_plugin(plugin) {
     plugins.push(plugin);
 }
 
-// read module imports and create fake functions in import object
-// this is will allow to successfeully link wasm even with wrong version of gl.js
-// needed to workaround firefox bug with lost error on wasm linking errors
-function add_missing_functions_stabs(obj) {
-    var imports = WebAssembly.Module.imports(obj);
-
-    for (const i in imports) {
-        if (importObject["env"][imports[i].name] == undefined) {
-            console.warn("No " + imports[i].name + " function in gl.js");
-            importObject["env"][imports[i].name] = function () {
-                console.warn("Missed function: " + imports[i].name);
-            };
-        }
-    }
-}
-
 function load(wasm_path) {
-    var req = fetch(wasm_path);
-
     register_plugins(plugins);
 
-    if (typeof WebAssembly.compileStreaming === 'function') {
-        WebAssembly.compileStreaming(req)
-            .then(obj => {
-                add_missing_functions_stabs(obj);
-                return WebAssembly.instantiate(obj, importObject);
-            })
-            .then(
-                obj => {
-                    wasm_memory = obj.exports.memory;
-                    wasm_exports = obj.exports;
-
-                    var crate_version = wasm_exports.crate_version();
-                    if (version != crate_version) {
-                        console.error(
-                            "Version mismatch: gl.js version is: " + version +
-                            ", miniquad crate version is: " + crate_version);
-                    }
-                    init_plugins(plugins);
-                    obj.exports.main();
-                })
-            .catch(err => {
-                console.error(err);
-            })
-    } else {
-        req
-            .then(function (x) { return x.arrayBuffer(); })
-            .then(function (bytes) { return WebAssembly.compile(bytes); })
-            .then(function (obj) {
-                add_missing_functions_stabs(obj);
-                return WebAssembly.instantiate(obj, importObject);
-            })
-            .then(function (obj) {
-                wasm_memory = obj.exports.memory;
-                wasm_exports = obj.exports;
-
-                var crate_version = wasm_exports.crate_version();
-                if (version != crate_version) {
-                    console.error(
-                        "Version mismatch: gl.js version is: " + version +
-                        ", rust sapp-wasm crate version is: " + crate_version);
-                }
-                init_plugins(plugins);
-                obj.exports.main();
-            })
-            .catch(err => {
-                console.error("WASM failed to load, probably incompatible gl.js version");
-                console.error(err);
-            });
+    if (typeof wasm_bindgen !== "function") {
+        console.error("wasm-bindgen glue missing: load monokrom_bindgen.js before calling load()");
+        return;
     }
+
+    wasm_bindgen({ module_or_path: wasm_path })
+        .then(function (wasm) {
+            wasm_memory = wasm.memory;
+            wasm_exports = wasm;
+
+            var crate_version = wasm_exports.crate_version();
+            if (version != crate_version) {
+                console.error(
+                    "Version mismatch: gl.js version is: " + version +
+                    ", miniquad crate version is: " + crate_version);
+            }
+            init_plugins(plugins);
+            if (typeof wasm_exports.__wbindgen_start === "function") {
+                wasm_exports.__wbindgen_start();
+            } else {
+                wasm_exports.main();
+            }
+        })
+        .catch(function (err) {
+            console.error("WASM failed to load, probably incompatible gl.js version");
+            console.error(err);
+        });
 }

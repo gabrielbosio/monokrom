@@ -1,3 +1,35 @@
+// Resume the WebAudio context on the first user gesture (browser autoplay policy).
+(function () {
+    var NativeAudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!NativeAudioContext) return;
+
+    var contexts = [];
+
+    function resumeAll() {
+        contexts.forEach(function (ctx) {
+            if (ctx && ctx.state === "suspended") {
+                ctx.resume();
+            }
+        });
+    }
+
+    ["keydown", "pointerdown", "touchstart"].forEach(function (type) {
+        window.addEventListener(type, resumeAll, true);
+    });
+
+    function WrappedAudioContext(options) {
+        var ctx = new NativeAudioContext(options);
+        contexts.push(ctx);
+        return ctx;
+    }
+    WrappedAudioContext.prototype = NativeAudioContext.prototype;
+
+    window.AudioContext = WrappedAudioContext;
+    if (window.webkitAudioContext) {
+        window.webkitAudioContext = WrappedAudioContext;
+    }
+})();
+
 // Monokrom — prevent browser from intercepting app hotkeys.
 // gl.js is patched to map MetaLeft/MetaRight to LeftSuper/RightSuper,
 // so Cmd key events flow to miniquad naturally. We just need to block
