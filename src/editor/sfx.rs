@@ -5,8 +5,8 @@ use macroquad::prelude::*;
 use crate::audio::format::{Event, SoundData};
 use crate::audio::notes::{note_parts, NOTE_MAX, NOTE_MIN, NOTE_OFF};
 use crate::config::{
-    COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, MAX_SONG_COUNT, MUSIC_CHANNELS, SFX_LOOP_OFF,
-    TILE_WIDTH, WAVE_TABLE_COUNT,
+    COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, MAX_SONG_COUNT, MUSIC_CHANNELS, SCREEN_WIDTH,
+    SFX_LOOP_OFF, TILE_WIDTH, WAVE_TABLE_COUNT,
 };
 use crate::input::{
     is_arrow_modifier_pressed, is_shift_pressed, is_shortcut_modifier_pressed, should_key_fire,
@@ -17,13 +17,15 @@ const UNDO_LIMIT: usize = 16;
 const VISIBLE_FRAMES: usize = 12;
 const HEADER_Y: f32 = 0.0;
 const HEADER2_Y: f32 = 6.0;
-const LOOP_Y: f32 = 24.0;
-const ROWS_Y: f32 = 36.0;
+const LOOP_Y: f32 = 36.0;
+const ROWS_Y: f32 = 48.0;
 const ROW_HEIGHT: f32 = 6.0;
 const CELL_WIDTH: f32 = 12.0;
 const CELLS_X: f32 = 12.0;
-const SCROLLBAR_Y: f32 = 61.0;
-const INFO_Y: f32 = 72.0;
+const SCROLLBAR_Y: f32 = 73.0;
+const HEADER_DIVIDER_Y: f32 = 24.0;
+const INFO_DIVIDER_Y: f32 = 82.0;
+const INFO_Y: f32 = 96.0;
 const CH_NAMES: [&str; MUSIC_CHANNELS] = ["P1", "P2", "WV", "NS"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -683,6 +685,9 @@ impl SfxEditor {
     }
 
     pub fn draw(&self, data: &SoundData, helpers: &DrawHelpers) {
+        let width = SCREEN_WIDTH as f32;
+        helpers.draw_rect(0.0, HEADER_DIVIDER_Y, width, 1.0, COLOR_DARK_GRAY);
+        helpers.draw_rect(0.0, INFO_DIVIDER_Y, width, 1.0, COLOR_DARK_GRAY);
         self.draw_header(data, helpers);
         self.draw_body(data, helpers);
         self.draw_info(data, helpers);
