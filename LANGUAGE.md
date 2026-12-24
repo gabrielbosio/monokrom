@@ -441,7 +441,7 @@ val = peek(addr) + peek(addr + 1u) * 256
 
 - `sin(x: fixed): fixed`: Sine.
 - `cos(x: fixed): fixed`: Cosine.
-- `sqrt(x: fixed): fixed`: Square root.
+- `sqrt(x: fixed): fixed`: Square root. Returns `0` for `x <= 0`.
 - `abs(x: int): int`: Absolute value.
 - `min(a: int, b: int): int`: Minimum of two `int`s.
 - `max(a: int, b: int): int`: Maximum of two `int`s.

@@ -53,7 +53,7 @@ This section shows how to navigate through each screen. Depending on the screen,
 - `stat`: show bytecode size vs limit
 - `new` / `open <file>` / `save <file>`: file operations
 - `ls` / `rm <file>` / `cp <src> <dst>`: file management
-- `export <name>`: export game as a standalone binary
+- `export <name>`: export game as a standalone binary or HTML file, see [Exporting](#exporting) for further details.
 - `example`: list/load built-in examples
 - `clear`: clear the terminal
 - `help`: show all commands
@@ -150,4 +150,4 @@ This section shows how to navigate through each screen. Depending on the screen,
 The `export` command bundles your game with the Monokrom engine so it can run directly without the editor.
 
 - **Native**: `export mygame` creates a self-contained executable. Run it with `./mygame`.
-- **WASM**: `export mygame` downloads `mygame.html`. Serve it alongside the runtime files.
+- **WASM**: `export mygame` downloads the self-contained `mygame.html`. Run it with your browser of preference.
