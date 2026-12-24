@@ -122,13 +122,12 @@ function _mkrArrayBufferToBase64(buffer) {
 function _mkrLoadRuntimeAssets() {
     if (_mkrRuntimePromise === null) {
         var base = document.baseURI;
-        var scriptNames = [
-            "gl.js",
-            "sapp_jsutils.js",
-            "quad-storage.js",
-            "monokrom.js",
-            "monokrom_bindgen.js"
-        ];
+        var scriptNames = Array.prototype.map.call(
+            document.querySelectorAll("script[src]"),
+            function (script) {
+                return script.getAttribute("src");
+            }
+        );
         var requests = scriptNames.map(function (name) {
             return fetch(new URL(name, base).href).then(function (response) {
                 if (!response.ok) {
@@ -214,13 +213,9 @@ function _mkrExportGame(name, html) {
         });
 }
 
-// Monokrom miniquad plugin — platform detection + game export
+// Monokrom miniquad plugin - game export and embedded game hooks
 miniquad_add_plugin({
     register_plugin: function (importObject) {
-        importObject.env.monokrom_is_macos = function () {
-            return _mkr_macos ? 1 : 0;
-        };
-
         importObject.env.monokrom_export_game = function (
             name_ptr,
             name_len,

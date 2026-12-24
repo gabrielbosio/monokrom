@@ -1,3 +1,4 @@
+use std::io;
 use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -145,6 +146,17 @@ pub fn normalize_project_filename(name: &str) -> Option<String> {
         Some(normalized)
     } else {
         None
+    }
+}
+
+pub(crate) fn validate_project_filename(filename: &str) -> io::Result<()> {
+    if is_valid_project_filename(filename) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid project filename",
+        ))
     }
 }
 

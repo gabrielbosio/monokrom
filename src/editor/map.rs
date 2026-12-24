@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use macroquad::prelude::*;
 
+use super::{common_editor_action, CommonEditorAction, EditorCommand, EditorOutput};
 use crate::config::{
     COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, MAP_HEIGHT, MAP_REGION_SIZE,
     MAP_WIDTH, TILE_WIDTH,
@@ -18,41 +19,6 @@ const PEEK_TILES_X: u16 = 20;
 const PEEK_TILES_Y: u16 = 18;
 const PICKER_COLS: u8 = 4;
 
-pub enum MapEditorAction {
-    None,
-    ExitToTerminal,
-    Save,
-    Run,
-}
-
-pub struct MapEditorOutput {
-    pub action: MapEditorAction,
-    pub modified: bool,
-}
-
-impl MapEditorOutput {
-    fn none() -> Self {
-        Self {
-            action: MapEditorAction::None,
-            modified: false,
-        }
-    }
-
-    fn action(action: MapEditorAction) -> Self {
-        Self {
-            action,
-            modified: false,
-        }
-    }
-
-    fn modified() -> Self {
-        Self {
-            action: MapEditorAction::None,
-            modified: true,
-        }
-    }
-}
-
 pub struct MapEditor {
     pub data: [u8; MAP_REGION_SIZE],
     cursor_x: u16,
@@ -62,7 +28,6 @@ pub struct MapEditor {
     redo: VecDeque<(u16, u16, u8)>,
     viewport_x: u16,
     viewport_y: u16,
-    painting: bool,
     peeking: bool,
     picker_col: u8,
 }
@@ -84,17 +49,26 @@ impl MapEditor {
             redo: VecDeque::new(),
             viewport_x: 0,
             viewport_y: 0,
-            painting: false,
             peeking: false,
             picker_col: 0,
         }
     }
 
-    pub fn update(&mut self) -> MapEditorOutput {
-        if is_key_pressed(KeyCode::Escape) {
-            self.painting = false;
-            self.peeking = false;
-            return MapEditorOutput::action(MapEditorAction::ExitToTerminal);
+    pub fn update(&mut self) -> EditorOutput {
+        let modifier = is_shortcut_modifier_pressed();
+        let shift = is_shift_pressed();
+
+        if let Some(action) = common_editor_action(modifier, shift) {
+            return match action {
+                CommonEditorAction::ExitToTerminal => {
+                    self.peeking = false;
+                    EditorOutput::action(EditorCommand::ExitToTerminal)
+                }
+                CommonEditorAction::Save => EditorOutput::action(EditorCommand::Save),
+                CommonEditorAction::Run => EditorOutput::action(EditorCommand::Run),
+                CommonEditorAction::Undo => self.do_undo(),
+                CommonEditorAction::Redo => self.do_redo(),
+            };
         }
 
         if is_key_pressed(KeyCode::Tab) {
@@ -106,29 +80,8 @@ impl MapEditor {
                 self.cursor_y = self.cursor_y.clamp(self.viewport_y, max_y);
             }
         }
-        let modifier = is_shortcut_modifier_pressed();
-        let shift = is_shift_pressed();
-
-        if modifier && !shift && is_key_pressed(KeyCode::S) {
-            return MapEditorOutput::action(MapEditorAction::Save);
-        }
-        if modifier && !shift && is_key_pressed(KeyCode::Z) {
-            return self.do_undo();
-        }
-        if (modifier && is_key_pressed(KeyCode::Y))
-            || (modifier && shift && is_key_pressed(KeyCode::Z))
-        {
-            return self.do_redo();
-        }
-        if modifier
-            && !shift
-            && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter))
-        {
-            return MapEditorOutput::action(MapEditorAction::Run);
-        }
 
         if self.peeking {
-            self.painting = false;
             let max_x = (MAP_WIDTH as u16).saturating_sub(PEEK_TILES_X);
             let max_y = (MAP_HEIGHT as u16).saturating_sub(PEEK_TILES_Y);
             let step: u16 = if shift { 8 } else { 1 };
@@ -144,7 +97,7 @@ impl MapEditor {
             if is_key_pressed(KeyCode::Down) {
                 self.viewport_y = (self.viewport_y + step).min(max_y);
             }
-            return MapEditorOutput::none();
+            return EditorOutput::none();
         }
 
         if is_arrow_modifier_pressed() {
@@ -161,10 +114,10 @@ impl MapEditor {
             if is_key_pressed(KeyCode::Down) {
                 self.select_tile(self.selected_tile.wrapping_add(step * 16));
             }
-            return MapEditorOutput::none();
+            return EditorOutput::none();
         }
         if modifier {
-            return MapEditorOutput::none();
+            return EditorOutput::none();
         }
 
         let fast = shift;
@@ -202,17 +155,10 @@ impl MapEditor {
         }
 
         let mut modified = false;
-        if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter) {
-            self.painting = true;
-            if self.place_tile(self.selected_tile) {
-                modified = true;
-            }
-        } else if is_key_down(KeyCode::Space) {
-            if moved && self.place_tile(self.selected_tile) {
-                modified = true;
-            }
-        } else {
-            self.painting = false;
+        if (is_key_pressed(KeyCode::Space) || (is_key_down(KeyCode::Space) && moved))
+            && self.place_tile(self.selected_tile)
+        {
+            modified = true;
         }
 
         if (is_key_pressed(KeyCode::Delete) || is_key_pressed(KeyCode::Backspace))
@@ -226,21 +172,14 @@ impl MapEditor {
             self.select_tile(self.data[idx]);
         }
 
-        MapEditorOutput {
-            action: MapEditorAction::None,
+        EditorOutput {
+            action: EditorCommand::None,
             modified,
         }
     }
 
     pub fn append_data(&self, content: &mut String) {
-        if self.data.iter().any(|&b| b != 0) {
-            content.push_str("\n__map__\n");
-            for row in self.data.chunks(16) {
-                let hex: String = row.iter().map(|b| format!("{b:02x}")).collect();
-                content.push_str(&hex);
-                content.push('\n');
-            }
-        }
+        crate::hex::append_section(content, "__map__", &self.data);
     }
 
     pub fn draw(&self, sprites: &SpriteEditor, helpers: &DrawHelpers) {
@@ -391,25 +330,25 @@ impl MapEditor {
         true
     }
 
-    fn do_undo(&mut self) -> MapEditorOutput {
+    fn do_undo(&mut self) -> EditorOutput {
         if let Some((x, y, old_tile)) = self.undo.pop_back() {
             let idx = y as usize * MAP_WIDTH + x as usize;
             let current = self.data[idx];
             self.redo.push_back((x, y, current));
             self.data[idx] = old_tile;
-            return MapEditorOutput::modified();
+            return EditorOutput::modified();
         }
-        MapEditorOutput::none()
+        EditorOutput::none()
     }
 
-    fn do_redo(&mut self) -> MapEditorOutput {
+    fn do_redo(&mut self) -> EditorOutput {
         if let Some((x, y, tile)) = self.redo.pop_back() {
             let idx = y as usize * MAP_WIDTH + x as usize;
             let current = self.data[idx];
             self.undo.push_back((x, y, current));
             self.data[idx] = tile;
-            return MapEditorOutput::modified();
+            return EditorOutput::modified();
         }
-        MapEditorOutput::none()
+        EditorOutput::none()
     }
 }

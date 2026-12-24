@@ -1,6 +1,3 @@
-var ctx = null;
-var memory;
-
 var mkrFallbackStorage = Object.create(null);
 var mkrStoragePersistent = false;
 
@@ -91,11 +88,6 @@ function mkr_storage_clear() {
     mkrFallbackStorage = Object.create(null);
 }
 
-params_set_mem = function (wasm_memory, _wasm_exports) {
-    memory = wasm_memory;
-    ctx = {};
-}
-
 params_register_js_plugin = function (importObject) {
     importObject.env.monokrom_storage_persistent = function () {
         return mkrStoragePersistent ? 1 : 0;
@@ -132,7 +124,6 @@ params_register_js_plugin = function (importObject) {
 // 0.1.0 -> 65536. Must match `quad_storage_crate_version` in quad-storage-sys.
 miniquad_add_plugin({
     register_plugin: params_register_js_plugin,
-    on_init: params_set_mem,
     name: "quad_storage",
     version: (0 << 24) + (1 << 16) + 0
 });

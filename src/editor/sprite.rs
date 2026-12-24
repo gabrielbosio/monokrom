@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use macroquad::prelude::*;
 
+use super::{common_editor_action, CommonEditorAction, EditorCommand, EditorOutput};
 use crate::config::{
     COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, SPRITE_COUNT, SPRITE_REGION_SIZE,
     SPRITE_SIZE, TILE_WIDTH,
@@ -31,41 +32,6 @@ struct Snapshot {
     block: SpriteBlock,
 }
 
-pub enum SpriteEditorAction {
-    None,
-    ExitToTerminal,
-    Save,
-    Run,
-}
-
-pub struct SpriteEditorOutput {
-    pub action: SpriteEditorAction,
-    pub modified: bool,
-}
-
-impl SpriteEditorOutput {
-    fn none() -> Self {
-        Self {
-            action: SpriteEditorAction::None,
-            modified: false,
-        }
-    }
-
-    fn action(action: SpriteEditorAction) -> Self {
-        Self {
-            action,
-            modified: false,
-        }
-    }
-
-    fn modified() -> Self {
-        Self {
-            action: SpriteEditorAction::None,
-            modified: true,
-        }
-    }
-}
-
 pub struct SpriteEditor {
     pub data: [u8; SPRITE_REGION_SIZE],
     selected: u16,
@@ -75,7 +41,6 @@ pub struct SpriteEditor {
     undo: VecDeque<Snapshot>,
     redo: VecDeque<Snapshot>,
     clipboard: Option<SpriteBlock>,
-    painting: bool,
     sheet_col: u16,
     sheet_row: u16,
     zoom_index: usize,
@@ -98,36 +63,30 @@ impl SpriteEditor {
             undo: VecDeque::new(),
             redo: VecDeque::new(),
             clipboard: None,
-            painting: false,
             sheet_col: 0,
             sheet_row: 0,
             zoom_index: 0,
         }
     }
 
-    pub fn update(&mut self) -> SpriteEditorOutput {
-        if is_key_pressed(KeyCode::Escape) {
-            self.painting = false;
-            return SpriteEditorOutput::action(SpriteEditorAction::ExitToTerminal);
-        }
-
+    pub fn update(&mut self) -> EditorOutput {
         let modifier = is_shortcut_modifier_pressed();
         let shift = is_shift_pressed();
 
-        if modifier && !shift && is_key_pressed(KeyCode::S) {
-            return SpriteEditorOutput::action(SpriteEditorAction::Save);
-        }
-        if modifier && !shift && is_key_pressed(KeyCode::Z) {
-            return self.do_undo();
-        }
-        if (modifier && is_key_pressed(KeyCode::Y))
-            || (modifier && shift && is_key_pressed(KeyCode::Z))
-        {
-            return self.do_redo();
+        if let Some(action) = common_editor_action(modifier, shift) {
+            return match action {
+                CommonEditorAction::ExitToTerminal => {
+                    EditorOutput::action(EditorCommand::ExitToTerminal)
+                }
+                CommonEditorAction::Save => EditorOutput::action(EditorCommand::Save),
+                CommonEditorAction::Run => EditorOutput::action(EditorCommand::Run),
+                CommonEditorAction::Undo => self.do_undo(),
+                CommonEditorAction::Redo => self.do_redo(),
+            };
         }
         if modifier && !shift && is_key_pressed(KeyCode::C) {
             self.clipboard = Some(self.get_block(self.selected, self.tile_span()));
-            return SpriteEditorOutput::none();
+            return EditorOutput::none();
         }
         if modifier && !shift && is_key_pressed(KeyCode::V) {
             if let Some(block) = self.clipboard.take() {
@@ -135,17 +94,11 @@ impl SpriteEditor {
                     self.push_undo();
                     self.set_block(self.selected, &block);
                     self.clipboard = Some(block);
-                    return SpriteEditorOutput::modified();
+                    return EditorOutput::modified();
                 }
                 self.clipboard = Some(block);
             }
-            return SpriteEditorOutput::none();
-        }
-        if modifier
-            && !shift
-            && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter))
-        {
-            return SpriteEditorOutput::action(SpriteEditorAction::Run);
+            return EditorOutput::none();
         }
 
         if !modifier
@@ -154,11 +107,11 @@ impl SpriteEditor {
                 || is_key_pressed(KeyCode::KpEqual))
         {
             self.zoom_in();
-            return SpriteEditorOutput::none();
+            return EditorOutput::none();
         }
         if !modifier && (is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract)) {
             self.zoom_out();
-            return SpriteEditorOutput::none();
+            return EditorOutput::none();
         }
 
         if is_arrow_modifier_pressed() {
@@ -175,10 +128,10 @@ impl SpriteEditor {
             if is_key_pressed(KeyCode::Down) {
                 self.move_selection(0, step);
             }
-            return SpriteEditorOutput::none();
+            return EditorOutput::none();
         }
         if modifier {
-            return SpriteEditorOutput::none();
+            return EditorOutput::none();
         }
 
         if shift {
@@ -204,8 +157,8 @@ impl SpriteEditor {
                 self.flip_vertical();
                 modified = true;
             }
-            return SpriteEditorOutput {
-                action: SpriteEditorAction::None,
+            return EditorOutput {
+                action: EditorCommand::None,
                 modified,
             };
         }
@@ -213,7 +166,7 @@ impl SpriteEditor {
         if is_key_pressed(KeyCode::F) {
             self.push_undo();
             self.flip_horizontal();
-            return SpriteEditorOutput::modified();
+            return EditorOutput::modified();
         }
 
         if is_key_pressed(KeyCode::Delete) {
@@ -221,9 +174,9 @@ impl SpriteEditor {
             if block.data.iter().any(|&b| b != 0) {
                 self.push_undo();
                 self.clear_sprite();
-                return SpriteEditorOutput::modified();
+                return EditorOutput::modified();
             }
-            return SpriteEditorOutput::none();
+            return EditorOutput::none();
         }
 
         // Color selection
@@ -262,37 +215,25 @@ impl SpriteEditor {
         let mut modified = false;
         if is_key_pressed(KeyCode::Space) {
             self.push_undo();
-            self.painting = true;
             self.set_sprite_pixel(self.cursor_x, self.cursor_y, self.color);
             modified = true;
-        } else if is_key_down(KeyCode::Space) {
-            if moved {
-                self.set_sprite_pixel(self.cursor_x, self.cursor_y, self.color);
-                modified = true;
-            }
-        } else {
-            self.painting = false;
+        } else if is_key_down(KeyCode::Space) && moved {
+            self.set_sprite_pixel(self.cursor_x, self.cursor_y, self.color);
+            modified = true;
         }
 
         if is_key_pressed(KeyCode::C) {
             self.color = self.get_sprite_pixel(self.cursor_x, self.cursor_y);
         }
 
-        SpriteEditorOutput {
-            action: SpriteEditorAction::None,
+        EditorOutput {
+            action: EditorCommand::None,
             modified,
         }
     }
 
     pub fn append_data(&self, content: &mut String) {
-        if self.data.iter().any(|&b| b != 0) {
-            content.push_str("\n__spr__\n");
-            for row in self.data.chunks(16) {
-                let hex: String = row.iter().map(|b| format!("{b:02x}")).collect();
-                content.push_str(&hex);
-                content.push('\n');
-            }
-        }
+        crate::hex::append_section(content, "__spr__", &self.data);
     }
 
     pub fn get_pixel(&self, sprite: u16, x: u8, y: u8) -> u8 {
@@ -481,7 +422,6 @@ impl SpriteEditor {
         let max = self.sprite_size() - 1;
         self.cursor_x = self.cursor_x.min(max);
         self.cursor_y = self.cursor_y.min(max);
-        self.painting = false;
         self.select(self.selected);
     }
 
@@ -594,7 +534,7 @@ impl SpriteEditor {
         self.redo.clear();
     }
 
-    fn do_undo(&mut self) -> SpriteEditorOutput {
+    fn do_undo(&mut self) -> EditorOutput {
         if let Some(snapshot) = self.undo.pop_back() {
             let current = self.get_block(snapshot.base, snapshot.block.tiles);
             self.redo.push_back(Snapshot {
@@ -603,12 +543,12 @@ impl SpriteEditor {
             });
             self.set_block(snapshot.base, &snapshot.block);
             self.select(snapshot.base);
-            return SpriteEditorOutput::modified();
+            return EditorOutput::modified();
         }
-        SpriteEditorOutput::none()
+        EditorOutput::none()
     }
 
-    fn do_redo(&mut self) -> SpriteEditorOutput {
+    fn do_redo(&mut self) -> EditorOutput {
         if let Some(snapshot) = self.redo.pop_back() {
             let current = self.get_block(snapshot.base, snapshot.block.tiles);
             self.undo.push_back(Snapshot {
@@ -617,9 +557,9 @@ impl SpriteEditor {
             });
             self.set_block(snapshot.base, &snapshot.block);
             self.select(snapshot.base);
-            return SpriteEditorOutput::modified();
+            return EditorOutput::modified();
         }
-        SpriteEditorOutput::none()
+        EditorOutput::none()
     }
 
     fn clear_sprite(&mut self) {

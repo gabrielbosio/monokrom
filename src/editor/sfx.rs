@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use macroquad::prelude::*;
 
+use super::{common_editor_action, CommonEditorAction, EditorCommand, EditorOutput};
 use crate::audio::format::{Event, SoundData};
 use crate::audio::notes::{note_parts, NOTE_MAX, NOTE_MIN, NOTE_OFF};
 use crate::config::{
@@ -56,43 +57,6 @@ impl HeaderField {
     }
 }
 
-pub enum SfxEditorAction {
-    None,
-    ExitToTerminal,
-    Save,
-    Run,
-    Preview { song: u8, frame: u16, toggle: bool },
-    Stop,
-}
-
-pub struct SfxEditorOutput {
-    pub action: SfxEditorAction,
-    pub modified: bool,
-}
-
-impl SfxEditorOutput {
-    fn none() -> Self {
-        Self {
-            action: SfxEditorAction::None,
-            modified: false,
-        }
-    }
-
-    fn action(action: SfxEditorAction) -> Self {
-        Self {
-            action,
-            modified: false,
-        }
-    }
-
-    fn modified() -> Self {
-        Self {
-            action: SfxEditorAction::None,
-            modified: true,
-        }
-    }
-}
-
 pub struct SfxEditor {
     song: u8,
     channel: usize,
@@ -132,48 +96,38 @@ impl SfxEditor {
         }
     }
 
-    pub fn update(&mut self, data: &mut SoundData) -> SfxEditorOutput {
+    pub fn update(&mut self, data: &mut SoundData) -> EditorOutput {
         self.clamp_state(data);
-        if is_key_pressed(KeyCode::Escape) {
-            return SfxEditorOutput::action(SfxEditorAction::ExitToTerminal);
-        }
-
         let modifier = is_shortcut_modifier_pressed();
         let shift = is_shift_pressed();
 
-        if modifier && !shift && is_key_pressed(KeyCode::S) {
-            return SfxEditorOutput::action(SfxEditorAction::Save);
-        }
-        if modifier
-            && !shift
-            && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter))
-        {
-            return SfxEditorOutput::action(SfxEditorAction::Run);
-        }
-        if modifier && !shift && is_key_pressed(KeyCode::Z) {
-            return self.do_undo(data);
-        }
-        if (modifier && is_key_pressed(KeyCode::Y))
-            || (modifier && shift && is_key_pressed(KeyCode::Z))
-        {
-            return self.do_redo(data);
+        if let Some(action) = common_editor_action(modifier, shift) {
+            return match action {
+                CommonEditorAction::ExitToTerminal => {
+                    EditorOutput::action(EditorCommand::ExitToTerminal)
+                }
+                CommonEditorAction::Save => EditorOutput::action(EditorCommand::Save),
+                CommonEditorAction::Run => EditorOutput::action(EditorCommand::Run),
+                CommonEditorAction::Undo => self.do_undo(data),
+                CommonEditorAction::Redo => self.do_redo(data),
+            };
         }
 
         if modifier && !shift && is_key_pressed(KeyCode::C) {
             if let Some(event) = self.current_event(data) {
                 self.clipboard = Some(event);
             }
-            return SfxEditorOutput::none();
+            return EditorOutput::none();
         }
         if modifier && !shift && is_key_pressed(KeyCode::V) {
             if let Some(event) = self.clipboard {
                 if self.current_event(data).is_some() {
                     self.push_undo(data);
                     self.set_current_event(data, event);
-                    return SfxEditorOutput::modified();
+                    return EditorOutput::modified();
                 }
             }
-            return SfxEditorOutput::none();
+            return EditorOutput::none();
         }
 
         if is_key_pressed(KeyCode::Tab) {
@@ -187,11 +141,11 @@ impl SfxEditor {
             } else {
                 self.header_focus = true;
             }
-            return SfxEditorOutput::none();
+            return EditorOutput::none();
         }
 
         if is_key_pressed(KeyCode::Space) {
-            return SfxEditorOutput::action(SfxEditorAction::Preview {
+            return EditorOutput::action(EditorCommand::PreviewSfx {
                 song: self.song,
                 frame: if shift { self.frame } else { 0 },
                 toggle: !shift,
@@ -204,22 +158,22 @@ impl SfxEditor {
         self.update_body(data)
     }
 
-    fn update_header(&mut self, data: &mut SoundData) -> SfxEditorOutput {
+    fn update_header(&mut self, data: &mut SoundData) -> EditorOutput {
         self.note_octave_pending = false;
         let shift = is_shift_pressed();
         if should_key_fire(KeyCode::Left, false) {
             self.header_field = self.header_field.prev();
-            return SfxEditorOutput::none();
+            return EditorOutput::none();
         }
         if should_key_fire(KeyCode::Right, false) {
             self.header_field = self.header_field.next();
-            return SfxEditorOutput::none();
+            return EditorOutput::none();
         }
 
         let up = should_key_fire(KeyCode::Up, false);
         let down = should_key_fire(KeyCode::Down, false);
         if !up && !down {
-            return SfxEditorOutput::none();
+            return EditorOutput::none();
         }
         let sign = if up { 1 } else { -1 };
         let step = if shift { 10 } else { 1 };
@@ -229,23 +183,23 @@ impl SfxEditor {
             HeaderField::Sfx => {
                 self.song = next_song(self.song, sign * step);
                 self.clamp_after_song_change(data);
-                SfxEditorOutput::action(SfxEditorAction::Stop)
+                EditorOutput::action(EditorCommand::Stop)
             }
             HeaderField::Speed => {
                 let song = &mut data.songs[self.song as usize];
                 let next = (song.speed as i32 + sign * step).clamp(1, 255) as u8;
                 if next == song.speed {
-                    return SfxEditorOutput::none();
+                    return EditorOutput::none();
                 }
                 self.push_undo(data);
                 data.songs[self.song as usize].speed = next;
-                SfxEditorOutput::modified()
+                EditorOutput::modified()
             }
             HeaderField::Len => {
                 let length = self.length(data);
                 let next = next_length(length, data.unused_frames(), len_step as usize, up);
                 if next == length {
-                    return SfxEditorOutput::none();
+                    return EditorOutput::none();
                 }
                 self.push_undo(data);
                 let song = &mut data.songs[self.song as usize];
@@ -253,32 +207,32 @@ impl SfxEditor {
                 song.normalize_loop();
                 self.frame = self.frame.min(next.saturating_sub(1) as u16);
                 self.ensure_cursor_visible(data);
-                SfxEditorOutput::modified()
+                EditorOutput::modified()
             }
             HeaderField::Loop => {
                 let length = self.length(data);
                 if length == 0 {
-                    return SfxEditorOutput::none();
+                    return EditorOutput::none();
                 }
                 let current = data.songs[self.song as usize].loop_start;
                 let next = next_loop_start(current, (length - 1) as u8, len_step, up);
                 if next == current {
-                    return SfxEditorOutput::none();
+                    return EditorOutput::none();
                 }
                 self.push_undo(data);
                 data.songs[self.song as usize].loop_start = next;
-                SfxEditorOutput::modified()
+                EditorOutput::modified()
             }
         }
     }
 
-    fn update_body(&mut self, data: &mut SoundData) -> SfxEditorOutput {
+    fn update_body(&mut self, data: &mut SoundData) -> EditorOutput {
         let shift = is_shift_pressed();
         let arrow_mod = is_arrow_modifier_pressed();
         let length = self.length(data);
         if length == 0 {
             self.header_focus = true;
-            return SfxEditorOutput::none();
+            return EditorOutput::none();
         }
 
         if should_key_fire(KeyCode::Left, false) && !arrow_mod {
@@ -310,7 +264,7 @@ impl SfxEditor {
             if up || down {
                 let sign = if up { -1 } else { 1 };
                 self.param = move_param(self.param, sign, self.param_count());
-                return SfxEditorOutput::none();
+                return EditorOutput::none();
             }
             if left || right {
                 let sign = if right { 1 } else { -1 };
@@ -325,7 +279,7 @@ impl SfxEditor {
                 event.param = 1;
                 self.push_undo(data);
                 self.set_current_event(data, event);
-                return SfxEditorOutput::modified();
+                return EditorOutput::modified();
             }
         } else {
             if let Some(semitone) = pressed_note_letter(shift) {
@@ -338,7 +292,7 @@ impl SfxEditor {
                 self.push_undo(data);
                 self.set_current_event(data, event);
                 self.note_octave_pending = true;
-                return SfxEditorOutput::modified();
+                return EditorOutput::modified();
             }
             if let Some(octave) = pressed_octave_digit() {
                 self.note_octave = octave;
@@ -353,11 +307,11 @@ impl SfxEditor {
                             event.param = note;
                             self.set_current_event(data, event);
                             self.note_octave_pending = true;
-                            return SfxEditorOutput::modified();
+                            return EditorOutput::modified();
                         }
                     }
                 }
-                return SfxEditorOutput::none();
+                return EditorOutput::none();
             }
         }
 
@@ -368,20 +322,20 @@ impl SfxEditor {
             if let Some(event) = delete_replacement(self.channel, current, active_before) {
                 self.push_undo(data);
                 self.set_current_event(data, event);
-                return SfxEditorOutput::modified();
+                return EditorOutput::modified();
             }
         }
 
-        SfxEditorOutput::none()
+        EditorOutput::none()
     }
 
-    fn bump_param(&mut self, data: &mut SoundData, sign: i32, coarse: bool) -> SfxEditorOutput {
+    fn bump_param(&mut self, data: &mut SoundData, sign: i32, coarse: bool) -> EditorOutput {
         let current = self.current_event(data).unwrap_or_default();
         let active = self.is_active_at(data, self.channel, self.frame);
         if (current.is_empty() && !active)
             || (!current.is_empty() && is_off_event(self.channel, current))
         {
-            return SfxEditorOutput::none();
+            return EditorOutput::none();
         }
         let mut event = self.current_or_default_event(data);
         let step = if coarse { 4 } else { 1 };
@@ -459,7 +413,7 @@ impl SfxEditor {
         }
         self.push_undo(data);
         self.set_current_event(data, event);
-        SfxEditorOutput::modified()
+        EditorOutput::modified()
     }
 
     fn param_count(&self) -> usize {
@@ -664,24 +618,24 @@ impl SfxEditor {
         self.redo.clear();
     }
 
-    fn do_undo(&mut self, data: &mut SoundData) -> SfxEditorOutput {
+    fn do_undo(&mut self, data: &mut SoundData) -> EditorOutput {
         if let Some(snapshot) = self.undo.pop_back() {
             self.redo.push_back(data.clone());
             *data = snapshot;
             self.clamp_after_song_change(data);
-            return SfxEditorOutput::modified();
+            return EditorOutput::modified();
         }
-        SfxEditorOutput::none()
+        EditorOutput::none()
     }
 
-    fn do_redo(&mut self, data: &mut SoundData) -> SfxEditorOutput {
+    fn do_redo(&mut self, data: &mut SoundData) -> EditorOutput {
         if let Some(snapshot) = self.redo.pop_back() {
             self.undo.push_back(data.clone());
             *data = snapshot;
             self.clamp_after_song_change(data);
-            return SfxEditorOutput::modified();
+            return EditorOutput::modified();
         }
-        SfxEditorOutput::none()
+        EditorOutput::none()
     }
 
     pub fn draw(&self, data: &SoundData, helpers: &DrawHelpers) {
@@ -707,12 +661,12 @@ impl SfxEditor {
             "LOOP ---".to_string()
         };
         let tw = TILE_WIDTH as f32;
-        draw_text(helpers, 0.0, HEADER_Y, &sfx, COLOR_WHITE);
-        draw_text(helpers, 8.0 * tw, HEADER_Y, &spd, COLOR_WHITE);
-        draw_text(helpers, 16.0 * tw, HEADER_Y, &len, COLOR_WHITE);
-        draw_text(helpers, 24.0 * tw, HEADER_Y, &loop_field, COLOR_WHITE);
-        draw_text(helpers, 0.0, HEADER2_Y, &frm, COLOR_LIGHT_GRAY);
-        draw_text(helpers, 8.0 * tw, HEADER2_Y, &fre, COLOR_LIGHT_GRAY);
+        helpers.draw_text(&sfx, 0.0, HEADER_Y, COLOR_WHITE);
+        helpers.draw_text(&spd, 8.0 * tw, HEADER_Y, COLOR_WHITE);
+        helpers.draw_text(&len, 16.0 * tw, HEADER_Y, COLOR_WHITE);
+        helpers.draw_text(&loop_field, 24.0 * tw, HEADER_Y, COLOR_WHITE);
+        helpers.draw_text(&frm, 0.0, HEADER2_Y, COLOR_LIGHT_GRAY);
+        helpers.draw_text(&fre, 8.0 * tw, HEADER2_Y, COLOR_LIGHT_GRAY);
 
         if self.header_focus {
             let (x, width, y) = match self.header_field {
@@ -737,7 +691,7 @@ impl SfxEditor {
             } else {
                 COLOR_LIGHT_GRAY
             };
-            draw_text(helpers, 0.0, y, name, name_color);
+            helpers.draw_text(name, 0.0, y, name_color);
             for visible in 0..VISIBLE_FRAMES {
                 let frame = self.scroll_frame as usize + visible;
                 if frame >= length {
@@ -792,7 +746,7 @@ impl SfxEditor {
         } else {
             COLOR_LIGHT_GRAY
         };
-        draw_text(helpers, 0.0, LOOP_Y, "LP", label_color);
+        helpers.draw_text("LP", 0.0, LOOP_Y, label_color);
         let length = song.frames.len();
         if length == 0 {
             return;
@@ -839,14 +793,8 @@ impl SfxEditor {
             };
             let label = self.param_label(index);
             let value = self.param_value(&effective, index);
-            draw_text(helpers, 0.0, INFO_Y + index as f32 * 6.0, label, color);
-            draw_text(
-                helpers,
-                12.0 * tw,
-                INFO_Y + index as f32 * 6.0,
-                &value,
-                color,
-            );
+            helpers.draw_text(label, 0.0, INFO_Y + index as f32 * 6.0, color);
+            helpers.draw_text(&value, 12.0 * tw, INFO_Y + index as f32 * 6.0, color);
         }
     }
 
@@ -1050,12 +998,6 @@ fn pressed_octave_digit() -> Option<u8> {
 fn note_number(octave: u8, semitone: u8) -> u8 {
     let note = (octave as i32 - 2) * 12 + semitone as i32 + NOTE_MIN as i32;
     note.clamp(NOTE_MIN as i32, NOTE_MAX as i32) as u8
-}
-
-fn draw_text(helpers: &DrawHelpers, x: f32, y: f32, text: &str, color: Color) {
-    for (index, c) in text.chars().enumerate() {
-        helpers.draw_char(c, x + index as f32 * TILE_WIDTH as f32, y, color);
-    }
 }
 
 fn loop_cell_text(frame: usize, loop_start: u8, last: usize) -> String {

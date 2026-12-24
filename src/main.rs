@@ -4,6 +4,7 @@ mod compiler;
 mod config;
 mod editor;
 mod filesystem;
+mod hex;
 mod input;
 mod render;
 mod terminal;
@@ -13,12 +14,8 @@ mod vm;
 use macroquad::prelude::*;
 
 use app::App;
-use audio::format::write_sfx_memory;
-use config::{
-    APU_MASTER_VOLUME, APU_PANNING, MAP_REGION_SIZE, MAP_REGION_START, SPRITE_REGION_SIZE,
-    SPRITE_REGION_START, WAVE_RAM_SIZE, WAVE_RAM_START, WAVE_TABLE_REGION_SIZE,
-    WAVE_TABLE_REGION_START,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use config::{MAP_REGION_SIZE, SPRITE_REGION_SIZE, WAVE_TABLE_REGION_SIZE};
 
 use vm::Vm;
 
@@ -86,37 +83,26 @@ fn detect_embedded_game() -> Option<Vm> {
     let mut vm = Vm::new(&bc, 0.0).ok()?;
     apply_data_sections(&mut vm, payload, bc_start + bc_len);
     vm.set_save_location(Some(filesystem::SaveLocation::new(save_id, save_dir)));
-    vm.memory[APU_MASTER_VOLUME] = 0xFF;
-    vm.memory[APU_PANNING] = 0xFF;
     Some(vm)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_data_sections(vm: &mut Vm, payload: &[u8], data_start: usize) {
     let spr_start = data_start;
-    if payload.len() >= spr_start + SPRITE_REGION_SIZE {
-        vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE]
-            .copy_from_slice(&payload[spr_start..spr_start + SPRITE_REGION_SIZE]);
-    }
     let map_start = spr_start + SPRITE_REGION_SIZE;
-    if payload.len() >= map_start + MAP_REGION_SIZE {
-        vm.memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE]
-            .copy_from_slice(&payload[map_start..map_start + MAP_REGION_SIZE]);
-    }
     let waves_start = map_start + MAP_REGION_SIZE;
-    if payload.len() >= waves_start + WAVE_TABLE_REGION_SIZE {
-        vm.memory[WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
-            .copy_from_slice(&payload[waves_start..waves_start + WAVE_TABLE_REGION_SIZE]);
-        vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
-            .copy_from_slice(&payload[waves_start..waves_start + WAVE_RAM_SIZE]);
-    }
     let sfx_start = waves_start + WAVE_TABLE_REGION_SIZE;
-    let sfx = if payload.len() > sfx_start {
-        &payload[sfx_start..]
-    } else {
-        &[]
-    };
-    write_sfx_memory(sfx, &mut vm.memory);
+    let sprites = payload
+        .get(spr_start..spr_start + SPRITE_REGION_SIZE)
+        .unwrap_or(&[]);
+    let map = payload
+        .get(map_start..map_start + MAP_REGION_SIZE)
+        .unwrap_or(&[]);
+    let waves = payload
+        .get(waves_start..waves_start + WAVE_TABLE_REGION_SIZE)
+        .unwrap_or(&[]);
+    let sfx = payload.get(sfx_start..).unwrap_or(&[]);
+    app::apply_project_data(&mut vm.memory, sprites, map, waves, sfx);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -126,15 +112,7 @@ fn detect_embedded_game() -> Option<Vm> {
     let bc = compile(source).ok()?;
     let mut vm = Vm::new(&bc, 0.0).ok()?;
     vm.set_save_location(get_embedded_save_id().map(filesystem::project_save_location));
-    vm.memory[SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE].copy_from_slice(&spr);
-    vm.memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE].copy_from_slice(&map);
-    vm.memory[WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
-        .copy_from_slice(&waves);
-    write_sfx_memory(&sfx, &mut vm.memory);
-    vm.memory[APU_MASTER_VOLUME] = 0xFF;
-    vm.memory[APU_PANNING] = 0xFF;
-    vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
-        .copy_from_slice(&waves[..WAVE_RAM_SIZE]);
+    app::apply_project_data(&mut vm.memory, &spr, &map, &waves, &sfx);
     Some(vm)
 }
 

@@ -2,21 +2,10 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use super::{encode_save_id, is_valid_project_filename, SaveLocation};
-
-fn validate_project_filename(filename: &str) -> io::Result<()> {
-    if is_valid_project_filename(filename) {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid project filename",
-        ))
-    }
-}
+use super::{encode_save_id, is_valid_project_filename, validate_project_filename, SaveLocation};
 
 /// Get the working directory for Monokrom files
-/// - Debug mode: ./fs directory (relative to binary)
+/// - Debug mode: ./fs directory (relative to current directory)
 /// - Release mode: ~/.monokrom
 pub fn get_working_directory() -> PathBuf {
     #[cfg(debug_assertions)]

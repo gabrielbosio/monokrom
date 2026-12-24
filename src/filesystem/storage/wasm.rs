@@ -1,19 +1,11 @@
 use std::io;
 
-use super::{bytes_to_hex, hex_to_bytes, is_valid_project_filename, wasm_save_key, SaveLocation};
+use super::{
+    bytes_to_hex, hex_to_bytes, is_valid_project_filename, validate_project_filename,
+    wasm_save_key, SaveLocation,
+};
 
 const KEY_PREFIX: &str = "mkr:";
-
-fn validate_project_filename(filename: &str) -> io::Result<()> {
-    if is_valid_project_filename(filename) {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid project filename",
-        ))
-    }
-}
 
 pub fn project_save_location(id: String) -> SaveLocation {
     SaveLocation::new(id, std::path::PathBuf::new())

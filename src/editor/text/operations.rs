@@ -27,6 +27,31 @@ pub fn read_system_clipboard() -> Option<String> {
         .flatten()
 }
 
+pub fn refresh_system_clipboard(paste_cache: &mut Option<String>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(text) = read_system_clipboard() {
+        *paste_cache = Some(text);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = paste_cache;
+}
+
+fn write_clipboard(text: &str, clipboard: &mut Clipboard) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(cb) = clipboard.as_mut() {
+            cb.set_text(text).is_ok()
+        } else {
+            false
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        *clipboard = Some(text.to_string());
+        true
+    }
+}
+
 /// If a selection is active, save undo state, delete the selected range, reposition cursor, and
 /// clear the selection. Returns true if a selection was deleted.
 fn delete_selection(
@@ -310,17 +335,7 @@ pub fn copy_selection(
         Some(t) => t,
         None => return (None, true), // No selection is not an error
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let clipboard_ok = if let Some(cb) = clipboard.as_mut() {
-        cb.set_text(&text).is_ok()
-    } else {
-        false
-    };
-    #[cfg(target_arch = "wasm32")]
-    let clipboard_ok = {
-        *clipboard = Some(text.clone());
-        true
-    };
+    let clipboard_ok = write_clipboard(&text, clipboard);
     (Some(text), clipboard_ok)
 }
 
@@ -339,17 +354,7 @@ pub fn cut_selection(
     };
 
     // Copy to clipboard
-    #[cfg(not(target_arch = "wasm32"))]
-    let clipboard_ok = if let Some(cb) = clipboard.as_mut() {
-        cb.set_text(&text).is_ok()
-    } else {
-        false
-    };
-    #[cfg(target_arch = "wasm32")]
-    let clipboard_ok = {
-        *clipboard = Some(text.clone());
-        true
-    };
+    let clipboard_ok = write_clipboard(&text, clipboard);
 
     delete_selection(buffer, cursor, selection, history);
 

@@ -2,9 +2,10 @@ use std::collections::VecDeque;
 
 use macroquad::prelude::*;
 
+use super::{common_editor_action, CommonEditorAction, EditorCommand, EditorOutput};
 use crate::audio::format::SoundData;
 use crate::config::{
-    COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, TILE_WIDTH, WAVE_TABLE_COUNT, WAVE_TABLE_SIZE,
+    COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, WAVE_TABLE_COUNT, WAVE_TABLE_SIZE,
 };
 use crate::input::{
     is_arrow_modifier_pressed, is_shift_pressed, is_shortcut_modifier_pressed, should_key_fire,
@@ -17,42 +18,6 @@ const TOP: f32 = 24.0;
 const BOTTOM: f32 = 84.0;
 const CELL_PX: f32 = 5.0;
 const LABEL_Y: f32 = 90.0;
-
-pub enum WaveEditorAction {
-    None,
-    ExitToTerminal,
-    Save,
-    Run,
-    Preview(u8),
-}
-
-pub struct WaveEditorOutput {
-    pub action: WaveEditorAction,
-    pub modified: bool,
-}
-
-impl WaveEditorOutput {
-    fn none() -> Self {
-        Self {
-            action: WaveEditorAction::None,
-            modified: false,
-        }
-    }
-
-    fn action(action: WaveEditorAction) -> Self {
-        Self {
-            action,
-            modified: false,
-        }
-    }
-
-    fn modified() -> Self {
-        Self {
-            action: WaveEditorAction::None,
-            modified: true,
-        }
-    }
-}
 
 pub struct WaveEditor {
     wave: u8,
@@ -83,47 +48,37 @@ impl WaveEditor {
         self.wave
     }
 
-    pub fn update(&mut self, data: &mut SoundData) -> WaveEditorOutput {
-        if is_key_pressed(KeyCode::Escape) {
-            return WaveEditorOutput::action(WaveEditorAction::ExitToTerminal);
-        }
-
+    pub fn update(&mut self, data: &mut SoundData) -> EditorOutput {
         let modifier = is_shortcut_modifier_pressed();
         let shift = is_shift_pressed();
 
-        if modifier && !shift && is_key_pressed(KeyCode::S) {
-            return WaveEditorOutput::action(WaveEditorAction::Save);
-        }
-        if modifier
-            && !shift
-            && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter))
-        {
-            return WaveEditorOutput::action(WaveEditorAction::Run);
-        }
-        if modifier && !shift && is_key_pressed(KeyCode::Z) {
-            return self.do_undo(data);
-        }
-        if (modifier && is_key_pressed(KeyCode::Y))
-            || (modifier && shift && is_key_pressed(KeyCode::Z))
-        {
-            return self.do_redo(data);
+        if let Some(action) = common_editor_action(modifier, shift) {
+            return match action {
+                CommonEditorAction::ExitToTerminal => {
+                    EditorOutput::action(EditorCommand::ExitToTerminal)
+                }
+                CommonEditorAction::Save => EditorOutput::action(EditorCommand::Save),
+                CommonEditorAction::Run => EditorOutput::action(EditorCommand::Run),
+                CommonEditorAction::Undo => self.do_undo(data),
+                CommonEditorAction::Redo => self.do_redo(data),
+            };
         }
 
         if modifier && !shift && is_key_pressed(KeyCode::C) {
             self.clipboard = Some(data.waves[self.wave as usize]);
-            return WaveEditorOutput::none();
+            return EditorOutput::none();
         }
         if modifier && !shift && is_key_pressed(KeyCode::V) {
             if let Some(wave) = self.clipboard {
                 self.push_undo(data);
                 data.waves[self.wave as usize] = wave;
-                return WaveEditorOutput::modified();
+                return EditorOutput::modified();
             }
-            return WaveEditorOutput::none();
+            return EditorOutput::none();
         }
 
         if !shift && is_key_pressed(KeyCode::Space) {
-            return WaveEditorOutput::action(WaveEditorAction::Preview(self.wave));
+            return EditorOutput::action(EditorCommand::PreviewWave(self.wave));
         }
 
         if is_arrow_modifier_pressed()
@@ -134,7 +89,7 @@ impl WaveEditor {
             } else if should_key_fire(KeyCode::Right, false) {
                 self.wave = (self.wave + 1) % WAVE_TABLE_COUNT as u8;
             }
-            return WaveEditorOutput::none();
+            return EditorOutput::none();
         }
 
         let left = should_key_fire(KeyCode::Left, false);
@@ -158,16 +113,16 @@ impl WaveEditor {
             let current = ((*byte >> shift) & 0x0F) as i32;
             let next = (current + sign * step).clamp(0, 15) as u8;
             *byte = (*byte & !(0x0F << shift)) | (next << shift);
-            return WaveEditorOutput::modified();
+            return EditorOutput::modified();
         }
 
         if is_key_pressed(KeyCode::Delete) {
             self.push_undo(data);
             data.waves[self.wave as usize] = [0; WAVE_TABLE_SIZE];
-            return WaveEditorOutput::modified();
+            return EditorOutput::modified();
         }
 
-        WaveEditorOutput::none()
+        EditorOutput::none()
     }
 
     fn push_undo(&mut self, data: &SoundData) {
@@ -178,30 +133,29 @@ impl WaveEditor {
         self.redo.clear();
     }
 
-    fn do_undo(&mut self, data: &mut SoundData) -> WaveEditorOutput {
+    fn do_undo(&mut self, data: &mut SoundData) -> EditorOutput {
         if let Some(snapshot) = self.undo.pop_back() {
             self.redo.push_back(data.clone());
             *data = snapshot;
-            return WaveEditorOutput::modified();
+            return EditorOutput::modified();
         }
-        WaveEditorOutput::none()
+        EditorOutput::none()
     }
 
-    fn do_redo(&mut self, data: &mut SoundData) -> WaveEditorOutput {
+    fn do_redo(&mut self, data: &mut SoundData) -> EditorOutput {
         if let Some(snapshot) = self.redo.pop_back() {
             self.undo.push_back(data.clone());
             *data = snapshot;
-            return WaveEditorOutput::modified();
+            return EditorOutput::modified();
         }
-        WaveEditorOutput::none()
+        EditorOutput::none()
     }
 
     pub fn draw(&self, data: &SoundData, helpers: &DrawHelpers) {
-        draw_text(
-            helpers,
+        helpers.draw_text(
+            &format!("WAVE {:02}", self.wave),
             0.0,
             HEADER_Y,
-            &format!("WAVE {:02}", self.wave),
             COLOR_WHITE,
         );
 
@@ -228,12 +182,6 @@ impl WaveEditor {
             let c = char::from_digit(value as u32, 16).unwrap_or('?');
             helpers.draw_char(c, x, LABEL_Y, color);
         }
-    }
-}
-
-fn draw_text(helpers: &DrawHelpers, x: f32, y: f32, text: &str, color: Color) {
-    for (index, c) in text.chars().enumerate() {
-        helpers.draw_char(c, x + index as f32 * TILE_WIDTH as f32, y, color);
     }
 }
 

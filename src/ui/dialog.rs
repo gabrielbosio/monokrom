@@ -80,11 +80,8 @@ impl InputDialog {
         }
 
         let action = get_dialog_action()?;
-        #[cfg(not(target_arch = "wasm32"))]
         if action == EditorAction::Paste {
-            if let Some(text) = operations::read_system_clipboard() {
-                *paste_cache = Some(text);
-            }
+            operations::refresh_system_clipboard(paste_cache);
         }
         self.apply_action(action, clipboard, paste_cache)
     }

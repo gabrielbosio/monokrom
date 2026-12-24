@@ -176,8 +176,7 @@ fn check_repeating(
     None
 }
 
-/// Process keyboard input and return the corresponding action
-pub fn get_editor_action() -> Option<EditorAction> {
+fn editing_action(editor: bool) -> Option<EditorAction> {
     let modifier = is_modifier_pressed();
     let shift = is_shift_pressed();
     let shortcut_mod = is_shortcut_modifier_pressed();
@@ -205,9 +204,11 @@ pub fn get_editor_action() -> Option<EditorAction> {
             refresh_cmd_timer();
             return Some(action);
         }
-        if let Some(action) = check_pressed(EDITOR_MODIFIER_BINDINGS) {
-            refresh_cmd_timer();
-            return Some(action);
+        if editor {
+            if let Some(action) = check_pressed(EDITOR_MODIFIER_BINDINGS) {
+                refresh_cmd_timer();
+                return Some(action);
+            }
         }
         // Linux/Windows: Ctrl+Arrow/Backspace/Delete for word operations
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
@@ -217,7 +218,8 @@ pub fn get_editor_action() -> Option<EditorAction> {
     }
 
     // Ctrl+Enter to run program (Alt+Enter on WASM)
-    if shortcut_mod
+    if editor
+        && shortcut_mod
         && !shift
         && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter))
     {
@@ -257,7 +259,7 @@ pub fn get_editor_action() -> Option<EditorAction> {
     }
 
     if shift && !modifier && !alt {
-        if is_key_pressed(KeyCode::Tab) {
+        if editor && is_key_pressed(KeyCode::Tab) {
             drain_char_queue();
             return Some(EditorAction::RemoveTab);
         }
@@ -266,7 +268,7 @@ pub fn get_editor_action() -> Option<EditorAction> {
         }
     }
 
-    if !modifier && !alt && is_key_pressed(KeyCode::Escape) {
+    if editor && !modifier && !alt && is_key_pressed(KeyCode::Escape) {
         drain_char_queue();
         return Some(EditorAction::DialogCancel);
     }
@@ -275,13 +277,15 @@ pub fn get_editor_action() -> Option<EditorAction> {
         if let Some(action) = check_repeating(PLAIN_BINDINGS, false) {
             return Some(action);
         }
-        if should_key_fire(KeyCode::Enter, false) || should_key_fire(KeyCode::KpEnter, false) {
-            drain_char_queue();
-            return Some(EditorAction::InsertNewline);
-        }
-        if is_key_pressed(KeyCode::Tab) {
-            drain_char_queue();
-            return Some(EditorAction::InsertTab);
+        if editor {
+            if should_key_fire(KeyCode::Enter, false) || should_key_fire(KeyCode::KpEnter, false) {
+                drain_char_queue();
+                return Some(EditorAction::InsertNewline);
+            }
+            if is_key_pressed(KeyCode::Tab) {
+                drain_char_queue();
+                return Some(EditorAction::InsertTab);
+            }
         }
     }
 
@@ -293,6 +297,11 @@ pub fn get_editor_action() -> Option<EditorAction> {
     }
 
     None
+}
+
+/// Process keyboard input and return the corresponding action
+pub fn get_editor_action() -> Option<EditorAction> {
+    editing_action(true)
 }
 
 /// Process keyboard input for dialog text fields.
@@ -308,91 +317,7 @@ pub fn get_dialog_action() -> Option<EditorAction> {
         return Some(EditorAction::DialogCancel);
     }
 
-    let modifier = is_modifier_pressed();
-    let shift = is_shift_pressed();
-    let shortcut_mod = is_shortcut_modifier_pressed();
-
-    // macOS: Alt/Option for word ops (standard macOS convention, Ctrl+Arrow is intercepted by OS)
-    // Linux/Windows: Ctrl for word ops
-    // WASM: Alt for word ops
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-    let alt = false;
-    #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
-    let alt = is_alt_pressed();
-
-    // Letter-key shortcuts: Alt on WASM, Ctrl on native
-    #[cfg(not(target_arch = "wasm32"))]
-    let shortcut_only = shortcut_mod && !shift;
-    #[cfg(target_arch = "wasm32")]
-    let shortcut_only = shortcut_mod && !shift && !modifier;
-
-    if shortcut_only {
-        if let Some(action) = check_repeating(MODIFIER_REPEAT_BINDINGS, true) {
-            refresh_cmd_timer();
-            return Some(action);
-        }
-        if let Some(action) = check_pressed(TEXT_MODIFIER_BINDINGS) {
-            refresh_cmd_timer();
-            return Some(action);
-        }
-        // Linux/Windows: Ctrl+Arrow/Backspace/Delete for word operations
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-        if let Some(action) = check_repeating(ALT_BINDINGS, true) {
-            return Some(action);
-        }
-    }
-
-    // Shift + shortcut + Z for Redo (alternative)
-    #[cfg(not(target_arch = "wasm32"))]
-    let redo_alt = shortcut_mod && shift && is_key_pressed(KeyCode::Z);
-    #[cfg(target_arch = "wasm32")]
-    let redo_alt = shortcut_mod && shift && !modifier && is_key_pressed(KeyCode::Z);
-    if redo_alt {
-        drain_char_queue();
-        refresh_cmd_timer();
-        return Some(EditorAction::Redo);
-    }
-
-    // Word select: Ctrl+Shift on Linux/Windows, Shift+Alt on WASM/macOS
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-    if modifier && shift {
-        if let Some(action) = check_repeating(SHIFT_ALT_BINDINGS, true) {
-            return Some(action);
-        }
-    }
-
-    if shift && alt && !modifier {
-        if let Some(action) = check_repeating(SHIFT_ALT_BINDINGS, false) {
-            return Some(action);
-        }
-    }
-
-    if alt && !modifier && !shift {
-        if let Some(action) = check_repeating(ALT_BINDINGS, false) {
-            return Some(action);
-        }
-    }
-
-    if shift && !modifier && !alt {
-        if let Some(action) = check_repeating(SHIFT_BINDINGS, false) {
-            return Some(action);
-        }
-    }
-
-    if !modifier && !alt && !shift {
-        if let Some(action) = check_repeating(PLAIN_BINDINGS, false) {
-            return Some(action);
-        }
-    }
-
-    // Text input - check for typed characters
-    if let Some(c) = get_char_pressed() {
-        if !modifier && (' '..='~').contains(&c) {
-            return Some(EditorAction::InsertChar(c));
-        }
-    }
-
-    None
+    editing_action(false)
 }
 
 /// Process keyboard input for terminal

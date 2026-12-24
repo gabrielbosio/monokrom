@@ -3,7 +3,6 @@ use crate::audio::notes::{pulse_period, wave_period, NOTE_MAX, NOTE_OFF};
 use crate::audio::synth::ChannelSynth;
 use crate::config::WAVE_TABLE_COUNT;
 
-pub const TICK_RATE: f64 = 60.0;
 pub const FRAME_SEQUENCER_RATE: f64 = 512.0;
 pub const DEFAULT_SAMPLE_RATE: u32 = 48000;
 pub const MASTER_GAIN: f32 = 0.25;
@@ -39,6 +38,21 @@ impl Default for ChannelState {
             sweep_enabled: false,
             synth: ChannelSynth::new(),
         }
+    }
+}
+
+impl ChannelState {
+    fn configure_sweep(&mut self, event: Event, shadow_period: u16) {
+        self.sweep_pace = event.extra & 0x07;
+        self.sweep_dir_up = event.extra & 0x08 == 0;
+        self.sweep_step = (event.extra >> 4) & 0x07;
+        self.sweep_shadow = shadow_period;
+        self.sweep_timer = if self.sweep_pace == 0 {
+            8
+        } else {
+            self.sweep_pace
+        };
+        self.sweep_enabled = self.sweep_pace != 0 || self.sweep_step != 0;
     }
 }
 
@@ -205,16 +219,7 @@ impl SoundEngine {
             state.gate = true;
             state.synth.reset();
             if channel == 0 {
-                state.sweep_pace = event.extra & 0x07;
-                state.sweep_dir_up = event.extra & 0x08 == 0;
-                state.sweep_step = (event.extra >> 4) & 0x07;
-                state.sweep_shadow = period;
-                state.sweep_timer = if state.sweep_pace == 0 {
-                    8
-                } else {
-                    state.sweep_pace
-                };
-                state.sweep_enabled = state.sweep_pace != 0 || state.sweep_step != 0;
+                state.configure_sweep(event, period);
             }
             return;
         }
@@ -228,16 +233,8 @@ impl SoundEngine {
             state.volume = event.volume();
             state.shape = event.timbre();
             if channel == 0 {
-                state.sweep_pace = event.extra & 0x07;
-                state.sweep_dir_up = event.extra & 0x08 == 0;
-                state.sweep_step = (event.extra >> 4) & 0x07;
-                state.sweep_shadow = state.period;
-                state.sweep_timer = if state.sweep_pace == 0 {
-                    8
-                } else {
-                    state.sweep_pace
-                };
-                state.sweep_enabled = state.sweep_pace != 0 || state.sweep_step != 0;
+                let shadow_period = state.period;
+                state.configure_sweep(event, shadow_period);
             }
         }
     }

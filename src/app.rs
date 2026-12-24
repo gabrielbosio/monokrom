@@ -12,8 +12,8 @@ use crate::config::{
     WAVE_RAM_START, WAVE_TABLE_REGION_SIZE, WAVE_TABLE_REGION_START,
 };
 use crate::editor::{
-    operations, Cursor, CursorPosition, History, MapEditor, MapEditorAction, Selection, SfxEditor,
-    SfxEditorAction, SpriteEditor, SpriteEditorAction, TextBuffer, WaveEditor, WaveEditorAction,
+    operations, Cursor, CursorPosition, EditorCommand, History, MapEditor, Selection, SfxEditor,
+    SpriteEditor, TextBuffer, WaveEditor,
 };
 use crate::filesystem;
 use crate::input::{
@@ -208,10 +208,6 @@ impl App {
                     [WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE],
             );
             data.set_sfx_bytes(&read_sfx_memory(&vm.memory));
-            vm.memory[APU_MASTER_VOLUME] = 0xFF;
-            vm.memory[APU_PANNING] = 0xFF;
-            vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
-                .copy_from_slice(&data.waves[0]);
             data
         } else {
             SoundData::default()
@@ -394,20 +390,11 @@ impl App {
             return;
         }
 
-        if self.mode == AppMode::SpriteEditor {
-            self.update_sprite_editor();
-            return;
-        }
-        if self.mode == AppMode::MapEditor {
-            self.update_map_editor();
-            return;
-        }
-        if self.mode == AppMode::WaveEditor {
-            self.update_wave_editor();
-            return;
-        }
-        if self.mode == AppMode::SfxEditor {
-            self.update_sfx_editor();
+        if matches!(
+            self.mode,
+            AppMode::SpriteEditor | AppMode::MapEditor | AppMode::WaveEditor | AppMode::SfxEditor
+        ) {
+            self.update_asset_editor();
             return;
         }
 
@@ -751,12 +738,7 @@ impl App {
                 if self.is_in_search_mode() {
                     return;
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                if is_key_pressed(KeyCode::V) {
-                    if let Some(text) = operations::read_system_clipboard() {
-                        self.paste_cache = Some(text);
-                    }
-                }
+                operations::refresh_system_clipboard(&mut self.paste_cache);
                 if let Some(text) = self.paste_cache.as_deref() {
                     operations::paste(
                         &mut self.editor.buffer,
@@ -851,21 +833,15 @@ impl App {
                     match Vm::new(&bc, get_time()) {
                         Ok(mut vm) => {
                             vm.set_save_location(save_location.clone());
-                            vm.memory
-                                [SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE]
-                                .copy_from_slice(&self.sprite_editor.data);
-                            vm.memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE]
-                                .copy_from_slice(&self.map_editor.data);
                             let waves = self.sound_data.to_wave_bytes();
-                            vm.memory[WAVE_TABLE_REGION_START
-                                ..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
-                                .copy_from_slice(&waves);
                             let sfx = self.sound_data.to_sfx_bytes();
-                            write_sfx_memory(&sfx, &mut vm.memory);
-                            vm.memory[APU_MASTER_VOLUME] = 0xFF;
-                            vm.memory[APU_PANNING] = 0xFF;
-                            vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
-                                .copy_from_slice(&self.sound_data.waves[0]);
+                            apply_project_data(
+                                &mut vm.memory,
+                                &self.sprite_editor.data,
+                                &self.map_editor.data,
+                                &waves,
+                                &sfx,
+                            );
                             self.audio_engine.stop_all();
                             self.audio_engine.set_data(self.sound_data.clone());
                             self.audio_engine
@@ -906,33 +882,35 @@ impl App {
             }
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let save_location =
-            filesystem::SaveLocation::new(name, std::env::current_dir().unwrap_or_default());
-        #[cfg(target_arch = "wasm32")]
-        let save_location = filesystem::project_save_location(name.to_string());
-        if let Err(e) = filesystem::clear_save_file(&save_location) {
-            self.terminal
-                .push_output(&format!("warning: could not clear saved state: {e}"));
-        }
-        let bc_bytes = bc.serialize();
-        let mut payload: Vec<u8> = Vec::new();
-        let id_bytes = name.as_bytes();
-        payload.extend(&(id_bytes.len() as u32).to_le_bytes());
-        payload.extend(id_bytes);
-        payload.extend(&(bc_bytes.len() as u32).to_le_bytes());
-        payload.extend(&bc_bytes);
-        payload.extend(&self.sprite_editor.data);
-        payload.extend(&self.map_editor.data);
-        payload.extend(&self.sound_data.to_wave_bytes());
-        payload.extend(&self.sound_data.to_sfx_bytes());
-        #[cfg(not(target_arch = "wasm32"))]
         {
+            let save_location =
+                filesystem::SaveLocation::new(name, std::env::current_dir().unwrap_or_default());
+            if let Err(e) = filesystem::clear_save_file(&save_location) {
+                self.terminal
+                    .push_output(&format!("warning: could not clear saved state: {e}"));
+            }
+            let bc_bytes = bc.serialize();
+            let mut payload: Vec<u8> = Vec::new();
+            let id_bytes = name.as_bytes();
+            payload.extend(&(id_bytes.len() as u32).to_le_bytes());
+            payload.extend(id_bytes);
+            payload.extend(&(bc_bytes.len() as u32).to_le_bytes());
+            payload.extend(&bc_bytes);
+            payload.extend(&self.sprite_editor.data);
+            payload.extend(&self.map_editor.data);
+            payload.extend(&self.sound_data.to_wave_bytes());
+            payload.extend(&self.sound_data.to_sfx_bytes());
             self.export_native(name, &payload);
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.export_wasm(name, &source);
-            let _ = payload; // compiled successfully, that's all we need
+            drop(bc);
+            let save_location = filesystem::project_save_location(name.to_string());
+            if let Err(e) = filesystem::clear_save_file(&save_location) {
+                self.terminal
+                    .push_output(&format!("warning: could not clear saved state: {e}"));
+            }
+            self.export_wasm(name);
         }
     }
 
@@ -979,11 +957,8 @@ impl App {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn export_wasm(&mut self, name: &str, source: &str) {
-        let mut full_source = source.to_string();
-        self.sprite_editor.append_data(&mut full_source);
-        self.map_editor.append_data(&mut full_source);
-        self.sound_data.append_to_source(&mut full_source);
+    fn export_wasm(&mut self, name: &str) {
+        let full_source = self.project_source();
         let html = build_export_html(name, &full_source);
         let filename = format!("{name}.html");
         web_io::export_game(&filename, &html);
@@ -1102,6 +1077,22 @@ impl App {
                 self.mode = AppMode::Editing;
             }
             PendingAction::None => {}
+        }
+    }
+
+    fn stage_close_confirm(&mut self, action: PendingAction) {
+        self.pending_action = action;
+        self.mode = AppMode::CloseConfirm;
+        self.confirm_dialog.show("Save changes?");
+    }
+
+    fn normalize_terminal_filename(&mut self, name: &str, error: &str) -> Option<String> {
+        match filesystem::normalize_project_filename(name) {
+            Some(name) => Some(name),
+            None => {
+                self.terminal.push_output(error);
+                None
+            }
         }
     }
 
@@ -1401,12 +1392,17 @@ impl App {
         }
     }
 
+    fn project_source(&self) -> String {
+        let mut content = self.editor.buffer.to_string();
+        self.sprite_editor.append_data(&mut content);
+        self.map_editor.append_data(&mut content);
+        self.sound_data.append_to_source(&mut content);
+        content
+    }
+
     fn save_current_file(&mut self) -> bool {
         if let Some(ref filename) = self.current_filename {
-            let mut content = self.editor.buffer.to_string();
-            self.sprite_editor.append_data(&mut content);
-            self.map_editor.append_data(&mut content);
-            self.sound_data.append_to_source(&mut content);
+            let content = self.project_source();
             match filesystem::write_file(filename, &content) {
                 Ok(()) => {
                     self.is_modified = false;
@@ -1597,9 +1593,7 @@ impl App {
             },
             TerminalCommand::New => {
                 if self.is_modified {
-                    self.pending_action = PendingAction::NewFile;
-                    self.mode = AppMode::CloseConfirm;
-                    self.confirm_dialog.show("Save changes?");
+                    self.stage_close_confirm(PendingAction::NewFile);
                 } else {
                     self.create_new_file();
                     self.terminal.push_output("new file created");
@@ -1608,13 +1602,12 @@ impl App {
             }
             TerminalCommand::Save(name_arg) => {
                 let name = match name_arg {
-                    Some(n) => match filesystem::normalize_project_filename(&n) {
-                        Some(name) => name,
-                        None => {
-                            self.terminal.push_output("error: invalid filename");
-                            return;
+                    Some(n) => {
+                        match self.normalize_terminal_filename(&n, "error: invalid filename") {
+                            Some(name) => name,
+                            None => return,
                         }
-                    },
+                    }
                     None => match self.current_filename.clone() {
                         Some(n) => n,
                         None => {
@@ -1623,14 +1616,7 @@ impl App {
                         }
                     },
                 };
-                if !filesystem::is_valid_project_filename(&name) {
-                    self.terminal.push_output("error: invalid filename");
-                    return;
-                }
-                let mut content = self.editor.buffer.to_string();
-                self.sprite_editor.append_data(&mut content);
-                self.map_editor.append_data(&mut content);
-                self.sound_data.append_to_source(&mut content);
+                let content = self.project_source();
                 match filesystem::write_file(&name, &content) {
                     Ok(()) => {
                         self.current_filename = Some(name.clone());
@@ -1641,17 +1627,12 @@ impl App {
                 }
             }
             TerminalCommand::Open(name) => {
-                let name = match filesystem::normalize_project_filename(&name) {
-                    Some(name) => name,
-                    None => {
-                        self.terminal.push_output("error: invalid filename");
-                        return;
-                    }
+                let Some(name) = self.normalize_terminal_filename(&name, "error: invalid filename")
+                else {
+                    return;
                 };
                 if self.is_modified {
-                    self.pending_action = PendingAction::OpenNamed(name);
-                    self.mode = AppMode::CloseConfirm;
-                    self.confirm_dialog.show("Save changes?");
+                    self.stage_close_confirm(PendingAction::OpenNamed(name));
                 } else if self.open_file(&name) {
                     self.terminal.push_output(&format!("opened {name}"));
                     self.mode = AppMode::Editing;
@@ -1661,12 +1642,9 @@ impl App {
                 }
             }
             TerminalCommand::Rm(name) => {
-                let name = match filesystem::normalize_project_filename(&name) {
-                    Some(name) => name,
-                    None => {
-                        self.terminal.push_output("error: invalid filename");
-                        return;
-                    }
+                let Some(name) = self.normalize_terminal_filename(&name, "error: invalid filename")
+                else {
+                    return;
                 };
                 match filesystem::delete_file(&name) {
                     Ok(()) => self.terminal.push_output(&format!("removed {name}")),
@@ -1674,19 +1652,15 @@ impl App {
                 }
             }
             TerminalCommand::Cp(src, dst) => {
-                let src = match filesystem::normalize_project_filename(&src) {
-                    Some(name) => name,
-                    None => {
-                        self.terminal.push_output("error: invalid source name");
-                        return;
-                    }
+                let Some(src) =
+                    self.normalize_terminal_filename(&src, "error: invalid source name")
+                else {
+                    return;
                 };
-                let dst = match filesystem::normalize_project_filename(&dst) {
-                    Some(name) => name,
-                    None => {
-                        self.terminal.push_output("error: invalid destination name");
-                        return;
-                    }
+                let Some(dst) =
+                    self.normalize_terminal_filename(&dst, "error: invalid destination name")
+                else {
+                    return;
                 };
                 match filesystem::read_file(&src) {
                     Ok(content) => match filesystem::write_file(&dst, &content) {
@@ -1708,9 +1682,7 @@ impl App {
                         match filesystem::write_file(&filename, content) {
                             Ok(()) => {
                                 if self.is_modified {
-                                    self.pending_action = PendingAction::OpenNamed(filename);
-                                    self.mode = AppMode::CloseConfirm;
-                                    self.confirm_dialog.show("Save changes?");
+                                    self.stage_close_confirm(PendingAction::OpenNamed(filename));
                                 } else {
                                     self.open_file(&filename);
                                     self.terminal.push_output(&format!("opened {filename}"));
@@ -1812,82 +1784,48 @@ impl App {
         }
     }
 
-    fn update_sprite_editor(&mut self) {
+    fn update_asset_editor(&mut self) {
         while get_char_pressed().is_some() {}
-        let output = self.sprite_editor.update();
+        let output = match self.mode {
+            AppMode::SpriteEditor => self.sprite_editor.update(),
+            AppMode::MapEditor => self.map_editor.update(),
+            AppMode::WaveEditor => self.wave_editor.update(&mut self.sound_data),
+            AppMode::SfxEditor => self.sfx_editor.update(&mut self.sound_data),
+            _ => return,
+        };
         if output.modified {
             self.is_modified = true;
-        }
-        match output.action {
-            SpriteEditorAction::None => {}
-            SpriteEditorAction::ExitToTerminal => self.mode = AppMode::Terminal,
-            SpriteEditorAction::Save => self.save_and_show_message(),
-            SpriteEditorAction::Run => self.run_program(),
-        }
-    }
-
-    fn update_map_editor(&mut self) {
-        while get_char_pressed().is_some() {}
-        let output = self.map_editor.update();
-        if output.modified {
-            self.is_modified = true;
-        }
-        match output.action {
-            MapEditorAction::None => {}
-            MapEditorAction::ExitToTerminal => self.mode = AppMode::Terminal,
-            MapEditorAction::Save => self.save_and_show_message(),
-            MapEditorAction::Run => self.run_program(),
-        }
-    }
-
-    fn update_wave_editor(&mut self) {
-        while get_char_pressed().is_some() {}
-        let output = self.wave_editor.update(&mut self.sound_data);
-        if output.modified {
-            self.is_modified = true;
-            self.audio_engine.set_data(self.sound_data.clone());
-            if self.audio_engine.is_previewing() {
-                self.audio_engine
-                    .update_wave_preview(self.wave_editor.wave());
+            match self.mode {
+                AppMode::WaveEditor => {
+                    self.audio_engine.set_data(self.sound_data.clone());
+                    if self.audio_engine.is_previewing() {
+                        self.audio_engine
+                            .update_wave_preview(self.wave_editor.wave());
+                    }
+                }
+                AppMode::SfxEditor => {
+                    self.audio_engine.set_data(self.sound_data.clone());
+                }
+                _ => {}
             }
         }
         match output.action {
-            WaveEditorAction::None => {}
-            WaveEditorAction::ExitToTerminal => {
+            EditorCommand::None => {}
+            EditorCommand::ExitToTerminal => {
                 self.audio_engine.stop_all();
                 self.mode = AppMode::Terminal;
             }
-            WaveEditorAction::Save => self.save_and_show_message(),
-            WaveEditorAction::Run => self.run_program(),
-            WaveEditorAction::Preview(wave) => {
+            EditorCommand::Save => self.save_and_show_message(),
+            EditorCommand::Run => self.run_program(),
+            EditorCommand::PreviewWave(wave) => {
                 if self.audio_engine.is_previewing() {
                     self.audio_engine.stop_all();
                 } else {
-                    self.audio_engine.stop_all();
-                    self.reset_preview_apu();
-                    self.audio_engine.set_data(self.sound_data.clone());
+                    self.start_audio_preview();
                     self.audio_engine.preview_wave(wave);
                 }
             }
-        }
-    }
-
-    fn update_sfx_editor(&mut self) {
-        while get_char_pressed().is_some() {}
-        let output = self.sfx_editor.update(&mut self.sound_data);
-        if output.modified {
-            self.is_modified = true;
-            self.audio_engine.set_data(self.sound_data.clone());
-        }
-        match output.action {
-            SfxEditorAction::None => {}
-            SfxEditorAction::ExitToTerminal => {
-                self.audio_engine.stop_all();
-                self.mode = AppMode::Terminal;
-            }
-            SfxEditorAction::Save => self.save_and_show_message(),
-            SfxEditorAction::Run => self.run_program(),
-            SfxEditorAction::Preview {
+            EditorCommand::PreviewSfx {
                 song,
                 frame,
                 toggle,
@@ -1895,14 +1833,18 @@ impl App {
                 if toggle && self.audio_engine.is_previewing() {
                     self.audio_engine.stop_all();
                 } else {
-                    self.audio_engine.stop_all();
-                    self.reset_preview_apu();
-                    self.audio_engine.set_data(self.sound_data.clone());
+                    self.start_audio_preview();
                     self.audio_engine.start_preview(song, frame);
                 }
             }
-            SfxEditorAction::Stop => self.audio_engine.stop_all(),
+            EditorCommand::Stop => self.audio_engine.stop_all(),
         }
+    }
+
+    fn start_audio_preview(&mut self) {
+        self.audio_engine.stop_all();
+        self.reset_preview_apu();
+        self.audio_engine.set_data(self.sound_data.clone());
     }
 
     pub fn process_audio(&mut self) {
@@ -2303,12 +2245,8 @@ fn escape_js_string(s: &str) -> String {
 
 #[cfg(any(target_arch = "wasm32", test))]
 fn build_export_html(name: &str, full_source: &str) -> String {
-    const RUNTIME_SCRIPTS: &str = r#"    <script src="gl.js"></script>
-    <script src="sapp_jsutils.js"></script>
-    <script src="quad-storage.js"></script>
-    <script src="monokrom.js"></script>
-    <script src="monokrom_bindgen.js"></script>
-    <script>load("monokrom.wasm");</script>"#;
+    const SCRIPTS_START: &str = "    <!--MKR_RUNTIME_SCRIPTS_START-->";
+    const SCRIPTS_END: &str = "    <!--MKR_RUNTIME_SCRIPTS_END-->";
     let escaped_source = escape_js_string(full_source);
     let escaped_id = escape_js_string(name);
     let title = name
@@ -2333,12 +2271,39 @@ fn build_export_html(name: &str, full_source: &str) -> String {
     }})();
     </script>"#
     );
-    include_str!("../web/index.html")
-        .replace(
-            "<title>Monokrom</title>",
-            &format!("<title>{title}</title>"),
-        )
-        .replace(RUNTIME_SCRIPTS, &embedded)
+    let html = include_str!("../web/index.html").replace(
+        "<title>Monokrom</title>",
+        &format!("<title>{title}</title>"),
+    );
+    let start = html
+        .find(SCRIPTS_START)
+        .expect("missing runtime scripts start");
+    let end = html.find(SCRIPTS_END).expect("missing runtime scripts end") + SCRIPTS_END.len();
+    let mut output = String::new();
+    output.push_str(&html[..start]);
+    output.push_str(&embedded);
+    output.push_str(&html[end..]);
+    output
+}
+
+pub fn apply_project_data(memory: &mut [u8], sprites: &[u8], map: &[u8], waves: &[u8], sfx: &[u8]) {
+    if sprites.len() >= SPRITE_REGION_SIZE {
+        memory[SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE]
+            .copy_from_slice(&sprites[..SPRITE_REGION_SIZE]);
+    }
+    if map.len() >= MAP_REGION_SIZE {
+        memory[MAP_REGION_START..MAP_REGION_START + MAP_REGION_SIZE]
+            .copy_from_slice(&map[..MAP_REGION_SIZE]);
+    }
+    if waves.len() >= WAVE_TABLE_REGION_SIZE {
+        memory[WAVE_TABLE_REGION_START..WAVE_TABLE_REGION_START + WAVE_TABLE_REGION_SIZE]
+            .copy_from_slice(&waves[..WAVE_TABLE_REGION_SIZE]);
+        memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
+            .copy_from_slice(&waves[..WAVE_RAM_SIZE]);
+    }
+    write_sfx_memory(sfx, memory);
+    memory[APU_MASTER_VOLUME] = 0xFF;
+    memory[APU_PANNING] = 0xFF;
 }
 
 pub type DataSections<'a> = (
@@ -2381,51 +2346,15 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
             .unwrap_or(content.len());
         let hex = &content[start..end];
         match *marker {
-            SPR => parse_hex_section(hex, &mut spr),
-            MAP => parse_hex_section(hex, &mut map),
-            WAV => parse_hex_section(hex, &mut waves),
-            SFX => sfx = parse_hex_section_vec(hex),
+            SPR => crate::hex::parse_section_into(hex, &mut spr),
+            MAP => crate::hex::parse_section_into(hex, &mut map),
+            WAV => crate::hex::parse_section_into(hex, &mut waves),
+            SFX => sfx = crate::hex::parse_section(hex),
             _ => {}
         }
     }
 
     (source, spr, map, waves, sfx)
-}
-
-fn parse_hex_section_vec(hex: &str) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for line in hex.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let mut i = 0;
-        while i + 1 < line.len() {
-            if let Ok(byte) = u8::from_str_radix(&line[i..i + 2], 16) {
-                bytes.push(byte);
-            }
-            i += 2;
-        }
-    }
-    bytes
-}
-
-fn parse_hex_section(hex: &str, buf: &mut [u8]) {
-    let mut offset = 0;
-    for line in hex.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let mut i = 0;
-        while i + 1 < line.len() && offset < buf.len() {
-            if let Ok(b) = u8::from_str_radix(&line[i..i + 2], 16) {
-                buf[offset] = b;
-                offset += 1;
-            }
-            i += 2;
-        }
-    }
 }
 
 fn sample_buttons() -> u8 {

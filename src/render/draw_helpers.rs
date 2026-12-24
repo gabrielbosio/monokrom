@@ -63,6 +63,13 @@ impl<'a> DrawHelpers<'a> {
         );
     }
 
+    /// Draw a string of text
+    pub fn draw_text(&self, text: &str, x: f32, y: f32, color: Color) {
+        for (i, c) in text.chars().enumerate() {
+            self.draw_char(c, x + (i as f32 * TILE_WIDTH as f32), y, color);
+        }
+    }
+
     /// Draw a string of text with shadow
     pub fn draw_text_with_shadow(&self, text: &str, x: f32, y: f32, fg: Color, shadow: Color) {
         for (i, c) in text.chars().enumerate() {
