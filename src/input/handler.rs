@@ -101,8 +101,6 @@ const TEXT_MODIFIER_BINDINGS: &[(KeyCode, EditorAction)] = &[
 // Ctrl + letter bindings for editor commands (single-fire, no repeat).
 const EDITOR_MODIFIER_BINDINGS: &[(KeyCode, EditorAction)] = &[
     (KeyCode::S, EditorAction::Save),
-    (KeyCode::O, EditorAction::Open),
-    (KeyCode::N, EditorAction::New),
     (KeyCode::F, EditorAction::Find),
     (KeyCode::R, EditorAction::Replace),
     (KeyCode::L, EditorAction::GoToLine),
@@ -483,45 +481,6 @@ pub fn get_terminal_action() -> Option<EditorAction> {
                 return Some(EditorAction::InsertChar(c));
             }
         }
-    }
-
-    None
-}
-
-/// Process keyboard input for file picker
-pub fn get_file_picker_action() -> Option<EditorAction> {
-    let shortcut_mod = is_shortcut_modifier_pressed();
-
-    // File operations: Alt on WASM, Ctrl on native
-    if shortcut_mod {
-        if is_key_pressed(KeyCode::D) {
-            return Some(EditorAction::DuplicateFile);
-        }
-        if is_key_pressed(KeyCode::Delete) || is_key_pressed(KeyCode::Backspace) {
-            return Some(EditorAction::DeleteFile);
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            if is_key_pressed(KeyCode::E) {
-                return Some(EditorAction::Export);
-            }
-            if is_key_pressed(KeyCode::I) {
-                return Some(EditorAction::Import);
-            }
-        }
-    }
-
-    if is_key_pressed(KeyCode::Up) {
-        return Some(EditorAction::MoveUp);
-    }
-    if is_key_pressed(KeyCode::Down) {
-        return Some(EditorAction::MoveDown);
-    }
-    if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
-        return Some(EditorAction::DialogConfirm);
-    }
-    if is_key_pressed(KeyCode::Escape) {
-        return Some(EditorAction::DialogCancel);
     }
 
     None

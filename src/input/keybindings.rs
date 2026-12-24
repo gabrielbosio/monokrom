@@ -53,18 +53,6 @@ pub enum EditorAction {
 
     // File operations
     Save,
-    Open,
-    New,
-
-    // File picker operations
-    DuplicateFile,
-    DeleteFile,
-
-    // File export/import (WASM only)
-    #[cfg(target_arch = "wasm32")]
-    Export,
-    #[cfg(target_arch = "wasm32")]
-    Import,
 
     // Find and replace
     Find,

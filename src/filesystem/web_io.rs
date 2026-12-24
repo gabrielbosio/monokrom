@@ -1,15 +1,12 @@
 use std::sync::Mutex;
 
 extern "C" {
-    fn monokrom_download_file(name: *const u8, name_len: u32, data: *const u8, data_len: u32);
     fn monokrom_export_game(name: *const u8, name_len: u32, html: *const u8, html_len: u32);
-    fn monokrom_request_upload();
     fn monokrom_has_embedded_source() -> i32;
     fn monokrom_get_embedded_source() -> sapp_jsutils::JsObject;
     fn monokrom_get_save_id() -> sapp_jsutils::JsObject;
 }
 
-static PENDING_UPLOAD: Mutex<Option<(String, String)>> = Mutex::new(None);
 static PENDING_EXPORT_NAME: Mutex<Option<String>> = Mutex::new(None);
 static EXPORT_RESULT: Mutex<Option<Result<String, String>>> = Mutex::new(None);
 
@@ -41,18 +38,6 @@ pub fn get_embedded_save_id() -> Option<String> {
         } else {
             Some(id)
         }
-    }
-}
-
-/// Trigger a browser file download
-pub fn download(filename: &str, content: &str) {
-    unsafe {
-        monokrom_download_file(
-            filename.as_ptr(),
-            filename.len() as u32,
-            content.as_ptr(),
-            content.len() as u32,
-        );
     }
 }
 
@@ -89,29 +74,4 @@ pub extern "C" fn monokrom_export_complete(ok: i32) {
         Err("could not bundle runtime files".to_string())
     };
     *EXPORT_RESULT.lock().unwrap() = Some(result);
-}
-
-/// Open the browser file picker for uploading
-pub fn request_upload() {
-    unsafe {
-        monokrom_request_upload();
-    }
-}
-
-/// Poll for a pending upload result (called each frame)
-pub fn take_pending_upload() -> Option<(String, String)> {
-    PENDING_UPLOAD.lock().unwrap().take()
-}
-
-/// Callback from JS when a file has been read
-#[no_mangle]
-pub extern "C" fn monokrom_upload_complete(
-    js_name: sapp_jsutils::JsObject,
-    js_content: sapp_jsutils::JsObject,
-) {
-    let mut name = String::new();
-    js_name.to_string(&mut name);
-    let mut content = String::new();
-    js_content.to_string(&mut content);
-    *PENDING_UPLOAD.lock().unwrap() = Some((name, content));
 }

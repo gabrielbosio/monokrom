@@ -139,33 +139,6 @@ pub fn clear_save_file(location: &SaveLocation) -> io::Result<()> {
     }
 }
 
-/// Duplicate a `.mkr` project file in the working directory
-pub fn duplicate_file(filename: &str) -> io::Result<String> {
-    validate_project_filename(filename)?;
-    let dir = get_working_directory();
-    let source_path = dir.join(filename);
-    let content = fs::read_to_string(&source_path)?;
-    let new_name = find_next_duplicate_name(filename);
-    let dest_path = dir.join(&new_name);
-    fs::write(dest_path, content)?;
-    Ok(new_name)
-}
-
-/// Find the next available `.mkr` name for a duplicate file
-fn find_next_duplicate_name(filename: &str) -> String {
-    let dir = get_working_directory();
-    let stem = filename.strip_suffix(".mkr").unwrap_or(filename);
-    let mut index = 0;
-    loop {
-        let candidate = format!("{stem}{index}.mkr");
-        let candidate_path = dir.join(&candidate);
-        if !candidate_path.exists() {
-            return candidate;
-        }
-        index += 1;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,24 +293,5 @@ mod tests {
         assert!(!files.iter().any(|f| f == other));
         let _ = std::fs::remove_file(dir.join(mkr));
         let _ = std::fs::remove_file(dir.join(other));
-    }
-
-    #[test]
-    fn duplicate_file_keeps_mkr_suffix() {
-        let _guard = SAVE_TEST_LOCK.lock().unwrap();
-        let name = "__dup_test.mkr";
-        let first = "__dup_test0.mkr";
-        let second = "__dup_test1.mkr";
-        let dir = get_working_directory();
-        let _ = std::fs::remove_file(dir.join(name));
-        let _ = std::fs::remove_file(dir.join(first));
-        let _ = std::fs::remove_file(dir.join(second));
-        write_file(name, "x").unwrap();
-        let duplicate = duplicate_file(name).unwrap();
-        assert_eq!(duplicate, first);
-        assert!(duplicate_file(name).unwrap() == second);
-        let _ = std::fs::remove_file(dir.join(name));
-        let _ = std::fs::remove_file(dir.join(first));
-        let _ = std::fs::remove_file(dir.join(second));
     }
 }

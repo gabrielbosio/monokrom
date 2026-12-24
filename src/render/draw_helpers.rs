@@ -75,11 +75,4 @@ impl<'a> DrawHelpers<'a> {
         self.draw_rect(x, y, w, h, COLOR_BLACK);
         self.draw_rect_lines(x, y, w, h, 2.0, COLOR_WHITE);
     }
-
-    /// Draw a string of text without shadow
-    pub fn draw_text(&self, text: &str, x: f32, y: f32, color: Color) {
-        for (i, c) in text.chars().enumerate() {
-            self.draw_char(c, x + (i as f32 * TILE_WIDTH as f32), y, color);
-        }
-    }
 }

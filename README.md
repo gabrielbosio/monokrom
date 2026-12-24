@@ -60,7 +60,7 @@ This section shows how to navigate through each screen. Depending on the screen,
 
 ### Code editor
 
-- **Ctrl+S** save, **Ctrl+O** open, **Ctrl+N** new file
+- **Ctrl+S** save
 - **Ctrl+Z** undo, **Ctrl+Y** redo
 - **Ctrl+X/C/V** cut, copy, paste
 - **Ctrl+A** select all

@@ -214,24 +214,11 @@ function _mkrExportGame(name, html) {
         });
 }
 
-// Monokrom miniquad plugin — platform detection + file export/import
+// Monokrom miniquad plugin — platform detection + game export
 miniquad_add_plugin({
     register_plugin: function (importObject) {
         importObject.env.monokrom_is_macos = function () {
             return _mkr_macos ? 1 : 0;
-        };
-
-        importObject.env.monokrom_download_file = function (
-            name_ptr,
-            name_len,
-            data_ptr,
-            data_len
-        ) {
-            var buf = new Uint8Array(wasm_memory.buffer, name_ptr, name_len);
-            var name = new TextDecoder().decode(buf);
-            var data_buf = new Uint8Array(wasm_memory.buffer, data_ptr, data_len);
-            var content = new TextDecoder().decode(data_buf);
-            _mkrTriggerDownload(name, content, "text/plain");
         };
 
         importObject.env.monokrom_export_game = function (
@@ -259,24 +246,6 @@ miniquad_add_plugin({
 
         importObject.env.monokrom_get_embedded_source = function () {
             return js_object(typeof MONOKROM_GAME_SOURCE !== "undefined" ? MONOKROM_GAME_SOURCE : "");
-        };
-
-        importObject.env.monokrom_request_upload = function () {
-            var input = document.createElement("input");
-            input.type = "file";
-            input.accept = ".txt,.mkr,text/plain";
-            input.onchange = function (e) {
-                var file = e.target.files[0];
-                if (!file) return;
-                var reader = new FileReader();
-                reader.onload = function (ev) {
-                    var name = js_object(file.name);
-                    var content = js_object(ev.target.result);
-                    wasm_exports.monokrom_upload_complete(name, content);
-                };
-                reader.readAsText(file);
-            };
-            input.click();
         };
     },
 });

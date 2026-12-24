@@ -23,9 +23,7 @@ use crate::input::{
 use crate::render::highlight::{self, CharStyle};
 use crate::render::{BitmapFont, DrawHelpers, ScrollbarState};
 use crate::terminal::{complete, parse_command, TerminalCommand, TerminalState, COMMAND_NAMES};
-use crate::ui::{
-    ConfirmDialog, DialogResult, FilePicker, FilePickerResult, InputDialog, MessageDialog,
-};
+use crate::ui::{ConfirmDialog, DialogResult, InputDialog, MessageDialog};
 use crate::vm::{Vm, VmResult};
 
 #[cfg(target_arch = "wasm32")]
@@ -42,7 +40,6 @@ enum PendingAction {
     #[default]
     None,
     NewFile,
-    OpenFile,
     OpenNamed(String),
 }
 
@@ -75,8 +72,6 @@ pub enum AppMode {
     Editing,
     /// Save dialog open
     SaveDialog,
-    /// Open file picker
-    OpenPicker,
     /// Close confirmation dialog
     CloseConfirm,
     /// Find dialog open
@@ -145,7 +140,7 @@ pub struct App {
     confirm_dialog: ConfirmDialog,
     message_dialog: MessageDialog,
     message_return_mode: AppMode,
-    file_picker: FilePicker,
+    save_return_mode: AppMode,
     pending_action: PendingAction,
 
     // Clipboard
@@ -283,7 +278,7 @@ impl App {
             confirm_dialog: ConfirmDialog::new(),
             message_dialog: MessageDialog::new(),
             message_return_mode: AppMode::Editing,
-            file_picker: FilePicker::new(),
+            save_return_mode: AppMode::Editing,
             pending_action: PendingAction::None,
 
             clipboard,
@@ -427,7 +422,6 @@ impl App {
             AppMode::Terminal => self.update_terminal(),
             AppMode::Editing => self.update_editing(),
             AppMode::SaveDialog => self.update_save_dialog(),
-            AppMode::OpenPicker => self.update_open_picker(),
             AppMode::CloseConfirm => self.update_close_confirm(),
             AppMode::FindDialog => self.update_find_dialog(),
             AppMode::ReplaceDialog => self.update_replace_dialog(),
@@ -518,8 +512,6 @@ impl App {
                 | EditorAction::ScrollLineUp
                 | EditorAction::ScrollLineDown => self.handle_scroll(action),
                 EditorAction::Save
-                | EditorAction::Open
-                | EditorAction::New
                 | EditorAction::Find
                 | EditorAction::Replace
                 | EditorAction::GoToLine => self.handle_file_action(action),
@@ -999,43 +991,7 @@ impl App {
 
     fn handle_file_action(&mut self, action: EditorAction) {
         match action {
-            EditorAction::Save => {
-                if self.current_filename.is_some() {
-                    if self.save_current_file() {
-                        let name = self.current_filename.as_deref().unwrap_or("");
-                        self.show_message(&format!("Saved {name}"));
-                    }
-                } else {
-                    self.mode = AppMode::SaveDialog;
-                    self.input_dialog.show("Save as:");
-                }
-            }
-            EditorAction::Open => {
-                if self.is_modified {
-                    self.pending_action = PendingAction::OpenFile;
-                    self.mode = AppMode::CloseConfirm;
-                    self.confirm_dialog.show("Save changes?");
-                } else {
-                    match filesystem::list_files() {
-                        Ok(files) => {
-                            self.mode = AppMode::OpenPicker;
-                            self.file_picker.show(files);
-                        }
-                        Err(_) => {
-                            self.show_message("Error: Cannot list files");
-                        }
-                    }
-                }
-            }
-            EditorAction::New => {
-                if self.is_modified {
-                    self.pending_action = PendingAction::NewFile;
-                    self.mode = AppMode::CloseConfirm;
-                    self.confirm_dialog.show("Save changes?");
-                } else {
-                    self.create_new_file();
-                }
-            }
+            EditorAction::Save => self.save_and_show_message(),
             EditorAction::Find => {
                 self.search.is_replacing = false;
                 self.mode = AppMode::FindDialog;
@@ -1069,7 +1025,7 @@ impl App {
             DialogResult::Confirm(name) => name,
             DialogResult::Reject | DialogResult::Cancel => {
                 self.pending_action = PendingAction::None;
-                self.mode = AppMode::Editing;
+                self.mode = self.save_return_mode;
                 return;
             }
         };
@@ -1087,7 +1043,7 @@ impl App {
             }
         };
         self.current_filename = Some(filename.clone());
-        self.mode = AppMode::Editing;
+        self.mode = self.save_return_mode;
         if !self.save_current_file() {
             return;
         }
@@ -1098,80 +1054,12 @@ impl App {
         }
     }
 
-    fn update_open_picker(&mut self) {
-        if let Some(result) = self.file_picker.update() {
-            match result {
-                FilePickerResult::Open(filename) => {
-                    if self.open_file(&filename) {
-                        self.mode = AppMode::Editing;
-                    } else {
-                        self.show_message("Error: Could not open file");
-                    }
-                }
-                FilePickerResult::Duplicate(filename) => {
-                    // Duplicate the file and refresh the picker
-                    if let Ok(new_name) = filesystem::duplicate_file(&filename) {
-                        // Refresh file list
-                        if let Ok(files) = filesystem::list_files() {
-                            // Find the index of the new file
-                            let new_index = files.iter().position(|f| f == &new_name).unwrap_or(0);
-                            self.file_picker.show(files);
-                            self.file_picker.selected_index = new_index;
-                        }
-                    }
-                }
-                FilePickerResult::Delete(filename) => {
-                    // Delete the file and refresh the picker
-                    if filesystem::delete_file(&filename).is_ok() {
-                        // Refresh file list
-                        if let Ok(files) = filesystem::list_files() {
-                            let old_index = self.file_picker.selected_index;
-                            self.file_picker.show(files);
-                            // Adjust selected index if needed
-                            if !self.file_picker.files.is_empty() {
-                                self.file_picker.selected_index =
-                                    old_index.min(self.file_picker.files.len() - 1);
-                            }
-                        }
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                FilePickerResult::Export(filename) => {
-                    if let Ok(content) = filesystem::read_file(&filename) {
-                        filesystem::web_io::download(&filename, &content);
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                FilePickerResult::Import => {
-                    filesystem::web_io::request_upload();
-                }
-                FilePickerResult::Cancel => {
-                    self.mode = AppMode::Editing;
-                }
-            }
-        }
-
-        // Poll for pending file uploads (WASM only)
-        #[cfg(target_arch = "wasm32")]
-        if self.mode == AppMode::OpenPicker {
-            if let Some((name, content)) = filesystem::web_io::take_pending_upload() {
-                if filesystem::is_valid_filename(&name) {
-                    let _ = filesystem::write_file(&name, &content);
-                    if let Ok(files) = filesystem::list_files() {
-                        let new_index = files.iter().position(|f| f == &name).unwrap_or(0);
-                        self.file_picker.show(files);
-                        self.file_picker.selected_index = new_index;
-                    }
-                }
-            }
-        }
-    }
-
     fn update_close_confirm(&mut self) {
         if let Some(result) = self.confirm_dialog.update() {
             match result {
                 DialogResult::Confirm(_) => {
                     // User wants to save ('y')
+                    self.save_return_mode = AppMode::Editing;
                     if self.current_filename.is_some() {
                         self.save_current_file();
                         self.after_close_confirm_action();
@@ -1209,15 +1097,6 @@ impl App {
                         .push_output(&format!("error: could not open {name}"));
                 }
             }
-            PendingAction::OpenFile => match filesystem::list_files() {
-                Ok(files) => {
-                    self.mode = AppMode::OpenPicker;
-                    self.file_picker.show(files);
-                }
-                Err(_) => {
-                    self.show_message("Error: Cannot list files");
-                }
-            },
             PendingAction::NewFile => {
                 self.create_new_file();
                 self.mode = AppMode::Editing;
@@ -2041,9 +1920,15 @@ impl App {
     }
 
     fn save_and_show_message(&mut self) {
-        if self.current_filename.is_some() && self.save_current_file() {
-            let name = self.current_filename.as_deref().unwrap_or("");
-            self.show_message(&format!("Saved {name}"));
+        if self.current_filename.is_some() {
+            if self.save_current_file() {
+                let name = self.current_filename.as_deref().unwrap_or("");
+                self.show_message(&format!("Saved {name}"));
+            }
+        } else {
+            self.save_return_mode = self.mode;
+            self.mode = AppMode::SaveDialog;
+            self.input_dialog.show("Save as:");
         }
     }
 
@@ -2111,67 +1996,55 @@ impl App {
         if self.mode == AppMode::Running {
             clear_background(COLOR_BLACK);
             self.draw_running(&helpers);
-        } else if self.mode == AppMode::SpriteEditor
-            || (self.mode == AppMode::Message && self.message_return_mode == AppMode::SpriteEditor)
-        {
-            clear_background(COLOR_BLACK);
-            self.sprite_editor.draw(&helpers);
-            if self.mode == AppMode::Message {
-                self.message_dialog.draw_scaled(&helpers);
-            }
-        } else if self.mode == AppMode::MapEditor
-            || (self.mode == AppMode::Message && self.message_return_mode == AppMode::MapEditor)
-        {
-            clear_background(COLOR_BLACK);
-            self.map_editor.draw(&self.sprite_editor, &helpers);
-            if self.mode == AppMode::Message {
-                self.message_dialog.draw_scaled(&helpers);
-            }
-        } else if self.mode == AppMode::WaveEditor
-            || (self.mode == AppMode::Message && self.message_return_mode == AppMode::WaveEditor)
-        {
-            clear_background(COLOR_BLACK);
-            self.wave_editor.draw(&self.sound_data, &helpers);
-            if self.mode == AppMode::Message {
-                self.message_dialog.draw_scaled(&helpers);
-            }
-        } else if self.mode == AppMode::SfxEditor
-            || (self.mode == AppMode::Message && self.message_return_mode == AppMode::SfxEditor)
-        {
-            clear_background(COLOR_BLACK);
-            self.sfx_editor.draw(&self.sound_data, &helpers);
-            if self.mode == AppMode::Message {
-                self.message_dialog.draw_scaled(&helpers);
-            }
-        } else if self.mode == AppMode::Terminal {
-            clear_background(COLOR_BLACK);
-            self.draw_terminal(&helpers);
         } else {
-            clear_background(COLOR_DARK_GRAY);
-            self.draw_editor(&helpers);
-            self.draw_scrollbars_scaled(&helpers);
+            let background_mode = match self.mode {
+                AppMode::SaveDialog => self.save_return_mode,
+                AppMode::Message if self.message_return_mode == AppMode::SaveDialog => {
+                    self.save_return_mode
+                }
+                AppMode::Message => self.message_return_mode,
+                mode => mode,
+            };
+
+            match background_mode {
+                AppMode::SpriteEditor => {
+                    clear_background(COLOR_BLACK);
+                    self.sprite_editor.draw(&helpers);
+                }
+                AppMode::MapEditor => {
+                    clear_background(COLOR_BLACK);
+                    self.map_editor.draw(&self.sprite_editor, &helpers);
+                }
+                AppMode::WaveEditor => {
+                    clear_background(COLOR_BLACK);
+                    self.wave_editor.draw(&self.sound_data, &helpers);
+                }
+                AppMode::SfxEditor => {
+                    clear_background(COLOR_BLACK);
+                    self.sfx_editor.draw(&self.sound_data, &helpers);
+                }
+                AppMode::Terminal => {
+                    clear_background(COLOR_BLACK);
+                    self.draw_terminal(&helpers);
+                }
+                _ => {
+                    clear_background(COLOR_DARK_GRAY);
+                    self.draw_editor(&helpers);
+                    self.draw_scrollbars_scaled(&helpers);
+                    if self.mode == AppMode::Editing && !self.search.query.is_empty() {
+                        self.draw_search_hint(&helpers);
+                    }
+                }
+            }
 
             match self.mode {
                 AppMode::SaveDialog
                 | AppMode::FindDialog
                 | AppMode::ReplaceDialog
                 | AppMode::GoToLineDialog => self.input_dialog.draw_scaled(&helpers),
-                AppMode::OpenPicker => self.file_picker.draw_scaled(&helpers),
                 AppMode::CloseConfirm => self.confirm_dialog.draw_scaled(&helpers),
                 AppMode::Message => self.message_dialog.draw_scaled(&helpers),
-                AppMode::Editing => {
-                    if !self.search.query.is_empty() {
-                        self.draw_search_hint(&helpers);
-                    }
-                }
-                AppMode::Terminal
-                | AppMode::Running
-                | AppMode::SpriteEditor
-                | AppMode::MapEditor
-                | AppMode::WaveEditor
-                | AppMode::SfxEditor => {
-                    unreachable!()
-                }
+                _ => {}
             }
         }
 

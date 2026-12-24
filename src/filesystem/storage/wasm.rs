@@ -110,26 +110,3 @@ pub fn clear_save_file(location: &SaveLocation) -> io::Result<()> {
     storage.remove(&key);
     Ok(())
 }
-
-/// Duplicate a `.mkr` project file in LocalStorage
-pub fn duplicate_file(filename: &str) -> io::Result<String> {
-    validate_project_filename(filename)?;
-    let content = read_file(filename)?;
-    let new_name = find_next_duplicate_name(filename);
-    write_file(&new_name, &content)?;
-    Ok(new_name)
-}
-
-/// Find the next available `.mkr` name for a duplicate file
-fn find_next_duplicate_name(filename: &str) -> String {
-    let storage = quad_storage::STORAGE.lock().unwrap();
-    let stem = filename.strip_suffix(".mkr").unwrap_or(filename);
-    let mut index = 0;
-    loop {
-        let candidate = format!("{stem}{index}.mkr");
-        if storage.get(&prefixed(&candidate)).is_none() {
-            return candidate;
-        }
-        index += 1;
-    }
-}
