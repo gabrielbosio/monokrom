@@ -1001,15 +1001,19 @@ fn format_fixed(val: i16) -> String {
 mod tests {
     use super::*;
     use crate::compiler::compile;
+    #[cfg(not(target_arch = "wasm32"))]
+    use crate::filesystem::get_working_directory;
     use crate::filesystem::storage::SAVE_TEST_LOCK;
-    use crate::filesystem::{
-        clear_save_file, get_working_directory, read_save_file, write_save_file, SaveLocation,
-    };
+    use crate::filesystem::{clear_save_file, read_save_file, write_save_file, SaveLocation};
 
     const TEST_SAVE_ID: &str = "machine_test.mkr";
 
     fn test_location(id: &str) -> SaveLocation {
-        SaveLocation::new(id, get_working_directory())
+        #[cfg(target_arch = "wasm32")]
+        let directory = std::path::PathBuf::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let directory = get_working_directory();
+        SaveLocation::new(id, directory)
     }
 
     /// Build a minimal Bytecode with one function (main) from raw bytes.

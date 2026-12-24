@@ -1,2 +1,5 @@
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "link-arg=--import-undefined"]
+rustflags = [
+    "-C", "link-arg=--import-undefined",
+    "-C", "link-arg=-zstack-size=4194304",
+]
