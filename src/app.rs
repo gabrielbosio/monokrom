@@ -383,6 +383,14 @@ impl App {
             return;
         }
 
+        #[cfg(target_arch = "wasm32")]
+        if let Some(result) = web_io::take_export_result() {
+            match result {
+                Ok(filename) => self.terminal.push_output(&format!("exported: {filename}")),
+                Err(e) => self.terminal.push_output(&format!("error: {e}")),
+            }
+        }
+
         if self.mode.is_editor_mode() {
             self.last_editor = self.mode;
         }
@@ -969,30 +977,9 @@ impl App {
         self.sprite_editor.append_data(&mut full_source);
         self.map_editor.append_data(&mut full_source);
         self.sound_data.append_to_source(&mut full_source);
-        let escaped = full_source
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r");
-        let html = format!(
-            r#"<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><title>{name}</title>
-<style>body{{margin:0;background:#000;display:flex;justify-content:center;align-items:center;height:100vh}}canvas{{image-rendering:pixelated}}</style>
-</head>
-<body>
-<script>var MONOKROM_GAME_SOURCE = "{escaped}";</script>
-<script src="gl.js"></script>
-<script src="sapp_jsutils.js"></script>
-<script src="quad-storage.js"></script>
-<script src="monokrom.js"></script>
-<script>load("monokrom.wasm");</script>
-</body>
-</html>"#
-        );
+        let html = build_export_html(name, &full_source);
         let filename = format!("{name}.html");
-        web_io::download(&filename, &html);
-        self.terminal.push_output(&format!("exported: {filename}"));
+        web_io::export_game(&filename, &html);
     }
 
     fn handle_file_action(&mut self, action: EditorAction) {
@@ -2382,6 +2369,53 @@ fn find_initial_text(selection: &Selection, buffer: &TextBuffer) -> String {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+fn escape_js_string(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('<', "\\x3c")
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn build_export_html(name: &str, full_source: &str) -> String {
+    const RUNTIME_SCRIPTS: &str = r#"    <script src="gl.js"></script>
+    <script src="sapp_jsutils.js"></script>
+    <script src="quad-storage.js"></script>
+    <script src="monokrom.js"></script>
+    <script src="monokrom_bindgen.js"></script>
+    <script>load("monokrom.wasm");</script>"#;
+    let escaped_source = escape_js_string(full_source);
+    let title = name
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;");
+    let embedded = format!(
+        r#"    <script>
+    var MONOKROM_GAME_SOURCE = "{escaped_source}";
+    </script>
+    <!--MKR_RUNTIME_SCRIPTS-->
+    <script>
+    (function () {{
+        var b64 = "__MKR_WASM_BASE64__";
+        var bin = atob(b64);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        load(bytes);
+    }})();
+    </script>"#
+    );
+    include_str!("../web/index.html")
+        .replace(
+            "<title>Monokrom</title>",
+            &format!("<title>{title}</title>"),
+        )
+        .replace(RUNTIME_SCRIPTS, &embedded)
+}
+
 pub type DataSections<'a> = (
     &'a str,
     [u8; SPRITE_REGION_SIZE],
@@ -2578,5 +2612,17 @@ mod tests {
         let selection = Selection::new();
 
         assert_eq!(find_initial_text(&selection, &buffer), "");
+    }
+
+    #[test]
+    fn export_html_includes_runtime_placeholders() {
+        let html = build_export_html("<mygame>", "fn main()\nend </script>");
+        assert!(html.contains("<title>&lt;mygame&gt;</title>"));
+        assert!(html.contains("<canvas id=\"glcanvas\""));
+        assert!(!html.contains("src=\"gl.js\""));
+        assert!(!html.contains("src=\"monokrom_bindgen.js\""));
+        assert!(html.contains("<!--MKR_RUNTIME_SCRIPTS-->"));
+        assert!(html.contains("__MKR_WASM_BASE64__"));
+        assert!(html.contains("var MONOKROM_GAME_SOURCE = \"fn main()\\nend \\x3c/script>\";"));
     }
 }
