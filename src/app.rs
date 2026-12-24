@@ -840,18 +840,25 @@ impl App {
 
     fn run_program(&mut self) {
         let source = self.editor.buffer.to_string();
+        let save_location = self
+            .current_filename
+            .as_ref()
+            .map(|id| filesystem::project_save_location(id.clone()));
         if source.is_empty() {
             self.terminal.push_output("(empty buffer)");
             self.mode = AppMode::Terminal;
         } else {
             match compiler::compile(&source) {
                 Ok(bc) => {
-                    if let Err(e) = filesystem::clear_save_file() {
-                        self.terminal
-                            .push_output(&format!("warning: could not clear saved state: {e}"));
+                    if let Some(ref location) = save_location {
+                        if let Err(e) = filesystem::clear_save_file(location) {
+                            self.terminal
+                                .push_output(&format!("warning: could not clear saved state: {e}"));
+                        }
                     }
                     match Vm::new(&bc, get_time()) {
                         Ok(mut vm) => {
+                            vm.set_save_location(save_location.clone());
                             vm.memory
                                 [SPRITE_REGION_START..SPRITE_REGION_START + SPRITE_REGION_SIZE]
                                 .copy_from_slice(&self.sprite_editor.data);
@@ -906,12 +913,20 @@ impl App {
                 return;
             }
         };
-        if let Err(e) = filesystem::clear_save_file() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let save_location =
+            filesystem::SaveLocation::new(name, std::env::current_dir().unwrap_or_default());
+        #[cfg(target_arch = "wasm32")]
+        let save_location = filesystem::project_save_location(name.to_string());
+        if let Err(e) = filesystem::clear_save_file(&save_location) {
             self.terminal
                 .push_output(&format!("warning: could not clear saved state: {e}"));
         }
         let bc_bytes = bc.serialize();
         let mut payload: Vec<u8> = Vec::new();
+        let id_bytes = name.as_bytes();
+        payload.extend(&(id_bytes.len() as u32).to_le_bytes());
+        payload.extend(id_bytes);
         payload.extend(&(bc_bytes.len() as u32).to_le_bytes());
         payload.extend(&bc_bytes);
         payload.extend(&self.sprite_editor.data);
@@ -1063,11 +1078,14 @@ impl App {
             self.show_message("Error: Filename cannot be empty");
             return;
         }
-        if !filesystem::is_valid_filename(&filename) {
-            self.input_dialog.show("Save as:");
-            self.show_message("Error: Invalid filename");
-            return;
-        }
+        let filename = match filesystem::normalize_project_filename(&filename) {
+            Some(filename) => filename,
+            None => {
+                self.input_dialog.show("Save as:");
+                self.show_message("Error: Invalid filename");
+                return;
+            }
+        };
         self.current_filename = Some(filename.clone());
         self.mode = AppMode::Editing;
         if !self.save_current_file() {
@@ -1711,7 +1729,13 @@ impl App {
             }
             TerminalCommand::Save(name_arg) => {
                 let name = match name_arg {
-                    Some(n) => n,
+                    Some(n) => match filesystem::normalize_project_filename(&n) {
+                        Some(name) => name,
+                        None => {
+                            self.terminal.push_output("error: invalid filename");
+                            return;
+                        }
+                    },
                     None => match self.current_filename.clone() {
                         Some(n) => n,
                         None => {
@@ -1720,7 +1744,7 @@ impl App {
                         }
                     },
                 };
-                if !filesystem::is_valid_filename(&name) {
+                if !filesystem::is_valid_project_filename(&name) {
                     self.terminal.push_output("error: invalid filename");
                     return;
                 }
@@ -1738,6 +1762,13 @@ impl App {
                 }
             }
             TerminalCommand::Open(name) => {
+                let name = match filesystem::normalize_project_filename(&name) {
+                    Some(name) => name,
+                    None => {
+                        self.terminal.push_output("error: invalid filename");
+                        return;
+                    }
+                };
                 if self.is_modified {
                     self.pending_action = PendingAction::OpenNamed(name);
                     self.mode = AppMode::CloseConfirm;
@@ -1750,15 +1781,34 @@ impl App {
                         .push_output(&format!("error: could not open {name}"));
                 }
             }
-            TerminalCommand::Rm(name) => match filesystem::delete_file(&name) {
-                Ok(()) => self.terminal.push_output(&format!("removed {name}")),
-                Err(e) => self.terminal.push_output(&format!("error: {e}")),
-            },
-            TerminalCommand::Cp(src, dst) => {
-                if !filesystem::is_valid_filename(&dst) {
-                    self.terminal.push_output("error: invalid destination name");
-                    return;
+            TerminalCommand::Rm(name) => {
+                let name = match filesystem::normalize_project_filename(&name) {
+                    Some(name) => name,
+                    None => {
+                        self.terminal.push_output("error: invalid filename");
+                        return;
+                    }
+                };
+                match filesystem::delete_file(&name) {
+                    Ok(()) => self.terminal.push_output(&format!("removed {name}")),
+                    Err(e) => self.terminal.push_output(&format!("error: {e}")),
                 }
+            }
+            TerminalCommand::Cp(src, dst) => {
+                let src = match filesystem::normalize_project_filename(&src) {
+                    Some(name) => name,
+                    None => {
+                        self.terminal.push_output("error: invalid source name");
+                        return;
+                    }
+                };
+                let dst = match filesystem::normalize_project_filename(&dst) {
+                    Some(name) => name,
+                    None => {
+                        self.terminal.push_output("error: invalid destination name");
+                        return;
+                    }
+                };
                 match filesystem::read_file(&src) {
                     Ok(content) => match filesystem::write_file(&dst, &content) {
                         Ok(()) => self.terminal.push_output(&format!("copied {src} -> {dst}")),
@@ -2387,6 +2437,7 @@ fn build_export_html(name: &str, full_source: &str) -> String {
     <script src="monokrom_bindgen.js"></script>
     <script>load("monokrom.wasm");</script>"#;
     let escaped_source = escape_js_string(full_source);
+    let escaped_id = escape_js_string(name);
     let title = name
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -2396,6 +2447,7 @@ fn build_export_html(name: &str, full_source: &str) -> String {
     let embedded = format!(
         r#"    <script>
     var MONOKROM_GAME_SOURCE = "{escaped_source}";
+    var MONOKROM_SAVE_ID = "{escaped_id}";
     </script>
     <!--MKR_RUNTIME_SCRIPTS-->
     <script>
@@ -2615,7 +2667,7 @@ mod tests {
     }
 
     #[test]
-    fn export_html_includes_runtime_placeholders() {
+    fn export_html_includes_runtime_placeholders_and_banner() {
         let html = build_export_html("<mygame>", "fn main()\nend </script>");
         assert!(html.contains("<title>&lt;mygame&gt;</title>"));
         assert!(html.contains("<canvas id=\"glcanvas\""));
@@ -2624,5 +2676,8 @@ mod tests {
         assert!(html.contains("<!--MKR_RUNTIME_SCRIPTS-->"));
         assert!(html.contains("__MKR_WASM_BASE64__"));
         assert!(html.contains("var MONOKROM_GAME_SOURCE = \"fn main()\\nend \\x3c/script>\";"));
+        assert!(html.contains("var MONOKROM_SAVE_ID = \"\\x3cmygame>\";"));
+        assert!(html.contains("id=\"storage-warning\""));
+        assert!(html.contains("Browser storage is unavailable. Saves are disabled."));
     }
 }

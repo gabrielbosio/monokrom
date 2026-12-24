@@ -22,10 +22,40 @@
             width: 640px;
             height: 576px;
         }
+        #storage-warning {
+            display: none;
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            padding: 8px 12px;
+            background: #000;
+            color: #fff;
+            border-top: 2px solid #fff;
+            font: 14px monospace;
+            text-align: center;
+            pointer-events: none;
+            z-index: 10;
+        }
     </style>
 </head>
 <body>
     <canvas id="glcanvas" tabindex="1" width="640" height="576"></canvas>
+    <div id="storage-warning">Browser storage is unavailable. Saves are disabled.</div>
+    <script>
+    (function () {
+        var available = false;
+        try {
+            var key = "__mkr_storage_test__";
+            localStorage.setItem(key, "1");
+            localStorage.removeItem(key);
+            available = true;
+        } catch (e) {}
+        if (!available) {
+            document.getElementById("storage-warning").style.display = "block";
+        }
+    })();
+    </script>
     <script src="gl.js"></script>
     <script src="sapp_jsutils.js"></script>
     <script src="quad-storage.js"></script>

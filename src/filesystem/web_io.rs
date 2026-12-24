@@ -6,6 +6,7 @@ extern "C" {
     fn monokrom_request_upload();
     fn monokrom_has_embedded_source() -> i32;
     fn monokrom_get_embedded_source() -> sapp_jsutils::JsObject;
+    fn monokrom_get_save_id() -> sapp_jsutils::JsObject;
 }
 
 static PENDING_UPLOAD: Mutex<Option<(String, String)>> = Mutex::new(None);
@@ -25,6 +26,20 @@ pub fn get_embedded_source() -> Option<String> {
             None
         } else {
             Some(source)
+        }
+    }
+}
+
+/// Get the save identity embedded in an exported game.
+pub fn get_embedded_save_id() -> Option<String> {
+    unsafe {
+        let js_obj = monokrom_get_save_id();
+        let mut id = String::new();
+        js_obj.to_string(&mut id);
+        if id.is_empty() {
+            None
+        } else {
+            Some(id)
         }
     }
 }

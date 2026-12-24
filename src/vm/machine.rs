@@ -83,6 +83,7 @@ pub struct Vm {
     string_pool: Vec<String>,
     functions: Vec<FuncEntry>,
     globals_size: usize,
+    save_location: Option<filesystem::SaveLocation>,
     frame_base: usize,
     func_idx: usize,
     pub halted: bool,
@@ -131,6 +132,7 @@ impl Vm {
             string_pool: bc.string_pool.clone(),
             functions,
             globals_size: bc.globals_size as usize,
+            save_location: None,
             frame_base,
             func_idx: main_idx,
             halted: false,
@@ -165,12 +167,24 @@ impl Vm {
         Ok(vm)
     }
 
+    pub fn set_save_location(&mut self, location: Option<filesystem::SaveLocation>) {
+        self.save_location = location;
+    }
+
     pub fn save_state(&self) -> bool {
-        filesystem::write_save_file(&self.memory[..self.globals_size]).is_ok()
+        match self.save_location.as_ref() {
+            Some(location) => {
+                filesystem::write_save_file(location, &self.memory[..self.globals_size]).is_ok()
+            }
+            None => false,
+        }
     }
 
     pub fn load_state(&mut self) -> bool {
-        match filesystem::read_save_file() {
+        let Some(location) = self.save_location.as_ref() else {
+            return false;
+        };
+        match filesystem::read_save_file(location) {
             Ok(data) if data.len() == self.globals_size => {
                 self.memory[..self.globals_size].copy_from_slice(&data);
                 true
@@ -988,7 +1002,15 @@ mod tests {
     use super::*;
     use crate::compiler::compile;
     use crate::filesystem::storage::SAVE_TEST_LOCK;
-    use crate::filesystem::{clear_save_file, read_save_file, write_save_file};
+    use crate::filesystem::{
+        clear_save_file, get_working_directory, read_save_file, write_save_file, SaveLocation,
+    };
+
+    const TEST_SAVE_ID: &str = "machine_test.mkr";
+
+    fn test_location(id: &str) -> SaveLocation {
+        SaveLocation::new(id, get_working_directory())
+    }
 
     /// Build a minimal Bytecode with one function (main) from raw bytes.
     fn make_bc(code: Vec<u8>, n_locals: u16) -> Bytecode {
@@ -1562,7 +1584,7 @@ mod tests {
     #[test]
     fn save_load_only_restores_globals() {
         let _guard = SAVE_TEST_LOCK.lock().unwrap();
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
 
         let src = r#"g: array[4] of int
 h: int
@@ -1587,6 +1609,7 @@ fn main()
 end"#;
         let bc = compile(src).unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.set_save_location(Some(test_location(TEST_SAVE_ID)));
         vm.run_until_flip().unwrap();
         assert_eq!(
             vm.trace_output,
@@ -1598,66 +1621,118 @@ end"#;
             ]
         );
 
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
     }
 
     #[test]
     fn save_file_contains_only_globals() {
         let _guard = SAVE_TEST_LOCK.lock().unwrap();
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
 
         let bc = compile("g: array[4] of int\nfn main()\n  save()\nend").unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.set_save_location(Some(test_location(TEST_SAVE_ID)));
         vm.run_until_flip().unwrap();
 
-        let data = read_save_file().unwrap();
+        let data = read_save_file(&test_location(TEST_SAVE_ID)).unwrap();
         assert_eq!(data.len(), 8);
         assert_eq!(data.len(), bc.globals_size as usize);
 
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
     }
 
     #[test]
     fn load_missing_file_preserves_globals() {
         let _guard = SAVE_TEST_LOCK.lock().unwrap();
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
 
         let bc = compile("g: int\nfn main()\n  g = 5\n  load()\nend").unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.set_save_location(Some(test_location(TEST_SAVE_ID)));
         vm.run_until_flip().unwrap();
         assert_eq!(global(&vm, 0), 5);
 
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
     }
 
     #[test]
     fn load_wrong_size_preserves_globals() {
         let _guard = SAVE_TEST_LOCK.lock().unwrap();
-        clear_save_file().unwrap();
-        write_save_file(&[1, 2, 3]).unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
+        write_save_file(&test_location(TEST_SAVE_ID), &[1, 2, 3]).unwrap();
 
         let bc = compile("g: int\nfn main()\n  g = 5\n  load()\nend").unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.set_save_location(Some(test_location(TEST_SAVE_ID)));
         vm.run_until_flip().unwrap();
         assert_eq!(global(&vm, 0), 5);
 
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
     }
 
     #[test]
     fn save_load_state_methods() {
         let _guard = SAVE_TEST_LOCK.lock().unwrap();
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
 
         let bc = compile("g: int\nfn main()\nend").unwrap();
         let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.set_save_location(Some(test_location(TEST_SAVE_ID)));
         vm.memory[0] = 42;
         assert!(vm.save_state());
         vm.memory[0] = 0;
         assert!(vm.load_state());
         assert_eq!(vm.memory[0], 42);
 
-        clear_save_file().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
+    }
+
+    #[test]
+    fn save_load_without_identity_does_nothing() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
+
+        let bc = compile("g: int\nfn main()\nend").unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.memory[0] = 42;
+        assert!(!vm.save_state());
+        assert!(!vm.load_state());
+        assert!(read_save_file(&test_location(TEST_SAVE_ID)).is_err());
+
+        clear_save_file(&test_location(TEST_SAVE_ID)).unwrap();
+    }
+
+    #[test]
+    fn save_load_is_isolated_by_identity() {
+        let _guard = SAVE_TEST_LOCK.lock().unwrap();
+        let id_a = "machine_a.mkr";
+        let id_b = "machine_b.mkr";
+        let loc_a = test_location(id_a);
+        let loc_b = test_location(id_b);
+        clear_save_file(&loc_a).unwrap();
+        clear_save_file(&loc_b).unwrap();
+
+        let bc = compile("g: int\nfn main()\nend").unwrap();
+        let mut vm_a = Vm::new(&bc, 0.0).unwrap();
+        vm_a.set_save_location(Some(loc_a.clone()));
+        vm_a.memory[0] = 7;
+        assert!(vm_a.save_state());
+
+        let mut vm_b = Vm::new(&bc, 0.0).unwrap();
+        vm_b.set_save_location(Some(loc_b.clone()));
+        vm_b.memory[0] = 9;
+        assert!(!vm_b.load_state());
+        assert!(vm_b.save_state());
+
+        vm_a.memory[0] = 0;
+        assert!(vm_a.load_state());
+        assert_eq!(vm_a.memory[0], 7);
+        vm_b.memory[0] = 0;
+        assert!(vm_b.load_state());
+        assert_eq!(vm_b.memory[0], 9);
+
+        clear_save_file(&loc_a).unwrap();
+        clear_save_file(&loc_b).unwrap();
     }
 
     #[test]

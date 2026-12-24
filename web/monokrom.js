@@ -247,6 +247,12 @@ miniquad_add_plugin({
             _mkrExportGame(name, html);
         };
 
+        importObject.env.monokrom_get_save_id = function () {
+            return js_object(
+                typeof MONOKROM_SAVE_ID !== "undefined" ? MONOKROM_SAVE_ID : ""
+            );
+        };
+
         importObject.env.monokrom_has_embedded_source = function () {
             return (typeof MONOKROM_GAME_SOURCE !== "undefined") ? 1 : 0;
         };

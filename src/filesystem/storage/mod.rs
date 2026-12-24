@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(target_arch = "wasm32")]
@@ -8,10 +10,53 @@ pub use native::*;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::*;
 
-pub const SAVE_FILE: &str = ".save";
-
 #[cfg(test)]
 pub(crate) static SAVE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Clone, Debug)]
+pub struct SaveLocation {
+    pub id: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub directory: PathBuf,
+}
+
+impl SaveLocation {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new(id: impl Into<String>, directory: impl Into<PathBuf>) -> Self {
+        Self {
+            id: id.into(),
+            directory: directory.into(),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn new(id: impl Into<String>, _directory: impl Into<PathBuf>) -> Self {
+        Self { id: id.into() }
+    }
+}
+
+pub(crate) fn encode_save_id(id: &str) -> String {
+    let mut out = String::new();
+    for &byte in id.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn wasm_save_key(id: &str) -> std::io::Result<String> {
+    if id.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "empty save identity",
+        ));
+    }
+    Ok(format!("monokrom:save:{}", encode_save_id(id)))
+}
 
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn bytes_to_hex(bytes: &[u8]) -> String {
@@ -58,8 +103,12 @@ pub fn is_valid_filename(filename: &str) -> bool {
         return false;
     }
 
-    // No path separators
-    if filename.contains('/') || filename.contains('\\') {
+    // No path separators or drive prefixes
+    if filename.contains('/')
+        || filename.contains('\\')
+        || filename.contains(':')
+        || filename.contains('\0')
+    {
         return false;
     }
 
@@ -71,9 +120,40 @@ pub fn is_valid_filename(filename: &str) -> bool {
     true
 }
 
+pub fn is_mkr_filename(filename: &str) -> bool {
+    filename.ends_with(".mkr")
+}
+
+pub fn normalize_mkr_filename(name: &str) -> String {
+    if is_mkr_filename(name) {
+        name.to_string()
+    } else {
+        format!("{name}.mkr")
+    }
+}
+
+pub fn is_valid_project_filename(filename: &str) -> bool {
+    is_valid_filename(filename) && is_mkr_filename(filename)
+}
+
+pub fn normalize_project_filename(name: &str) -> Option<String> {
+    if !is_valid_filename(name) {
+        return None;
+    }
+    let normalized = normalize_mkr_filename(name);
+    if is_valid_project_filename(&normalized) {
+        Some(normalized)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{bytes_to_hex, hex_to_bytes};
+    use super::{
+        bytes_to_hex, encode_save_id, hex_to_bytes, is_valid_project_filename,
+        normalize_mkr_filename, normalize_project_filename, wasm_save_key,
+    };
 
     #[test]
     fn hex_roundtrip() {
@@ -88,5 +168,39 @@ mod tests {
         assert!(hex_to_bytes("0").is_err());
         assert!(hex_to_bytes("zz").is_err());
         assert!(hex_to_bytes("0g").is_err());
+    }
+
+    #[test]
+    fn save_id_encoding_is_safe_and_distinct() {
+        assert_eq!(encode_save_id("mygame"), "mygame");
+        assert_eq!(encode_save_id("my game.mkr"), "my%20game.mkr");
+        assert_eq!(encode_save_id("../x"), "..%2Fx");
+        assert_eq!(encode_save_id("a%20b"), "a%2520b");
+    }
+
+    #[test]
+    fn wasm_save_key_uses_dedicated_namespace() {
+        assert_eq!(wasm_save_key("mygame").unwrap(), "monokrom:save:mygame");
+        assert!(wasm_save_key("").is_err());
+    }
+
+    #[test]
+    fn project_filenames_normalize_to_mkr() {
+        assert_eq!(normalize_mkr_filename("game"), "game.mkr");
+        assert_eq!(normalize_mkr_filename("game.mkr"), "game.mkr");
+        assert_eq!(normalize_mkr_filename("game.v2"), "game.v2.mkr");
+        assert_eq!(normalize_mkr_filename("game.mkr.mkr"), "game.mkr.mkr");
+
+        assert_eq!(normalize_project_filename("game").unwrap(), "game.mkr");
+        assert_eq!(
+            normalize_project_filename("game.v2").unwrap(),
+            "game.v2.mkr"
+        );
+        assert!(normalize_project_filename("~/game.mkr").is_none());
+        assert!(normalize_project_filename("../game").is_none());
+        assert!(normalize_project_filename("").is_none());
+        assert!(is_valid_project_filename("game.mkr"));
+        assert!(!is_valid_project_filename("game"));
+        assert!(!is_valid_project_filename("game.mkr.txt"));
     }
 }
