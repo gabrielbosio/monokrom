@@ -6,10 +6,11 @@ use crate::audio::output::AudioOutput;
 use crate::compiler;
 use crate::config::{
     APU_MASTER_VOLUME, APU_PANNING, COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE,
-    CURSOR_BLINK_RATE, EDITOR_TILES_X, EDITOR_TILES_Y, MAP_REGION_SIZE, MAP_REGION_START,
-    SCREEN_BUTTONS, SCREEN_HEIGHT, SCREEN_TILES_X, SCREEN_TILES_Y, SCREEN_WIDTH, SCROLLBAR_WIDTH,
-    SPRITE_REGION_SIZE, SPRITE_REGION_START, TILE_HEIGHT, TILE_WIDTH, WAVE_RAM_SIZE,
-    WAVE_RAM_START, WAVE_TABLE_REGION_SIZE, WAVE_TABLE_REGION_START,
+    CURSOR_BLINK_RATE, EDITOR_TILES_X, EDITOR_TILES_Y, GAME_FRAME_TIME, MAP_REGION_SIZE,
+    MAP_REGION_START, MAX_CATCH_UP_STEPS, SCREEN_BUTTONS, SCREEN_HEIGHT, SCREEN_TILES_X,
+    SCREEN_TILES_Y, SCREEN_WIDTH, SCROLLBAR_WIDTH, SPRITE_REGION_SIZE, SPRITE_REGION_START,
+    TILE_HEIGHT, TILE_WIDTH, WAVE_RAM_SIZE, WAVE_RAM_START, WAVE_TABLE_REGION_SIZE,
+    WAVE_TABLE_REGION_START,
 };
 use crate::editor::{
     operations, Cursor, CursorPosition, EditorCommand, History, MapEditor, Selection, SfxEditor,
@@ -158,6 +159,8 @@ pub struct App {
     // Rendering
     font: BitmapFont,
     render_target: RenderTarget,
+    game_texture: Texture2D,
+    game_pixels: Vec<u8>,
 
     // Syntax highlighting
     highlight_styles: Vec<CharStyle>,
@@ -169,6 +172,7 @@ pub struct App {
     /// True while the Enter used to launch the program is still held, so it
     /// isn't delivered to the game.
     run_enter_held: bool,
+    game_time_accumulator: f64,
 
     // Sprite editor
     sprite_editor: SpriteEditor,
@@ -244,6 +248,10 @@ impl App {
             },
         );
         rt.texture.set_filter(FilterMode::Nearest);
+        let game_pixels = vec![0u8; SCREEN_WIDTH as usize * SCREEN_HEIGHT as usize * 4];
+        let game_texture =
+            Texture2D::from_rgba8(SCREEN_WIDTH as u16, SCREEN_HEIGHT as u16, &game_pixels);
+        game_texture.set_filter(FilterMode::Nearest);
         #[cfg(not(target_arch = "wasm32"))]
         let clipboard = arboard::Clipboard::new().ok();
         #[cfg(target_arch = "wasm32")]
@@ -292,6 +300,8 @@ impl App {
 
             font,
             render_target: rt,
+            game_texture,
+            game_pixels,
 
             highlight_styles: Vec::new(),
             highlight_valid: false,
@@ -299,6 +309,7 @@ impl App {
             run_state,
             player_mode,
             run_enter_held: false,
+            game_time_accumulator: 0.0,
 
             sprite_editor: SpriteEditor::new(),
             map_editor: MapEditor::new(),
@@ -874,6 +885,7 @@ impl App {
                                 .set_apu_state(15, 15, 0xFF, self.sound_data.waves[0]);
                             self.run_state = Some(vm);
                             self.run_enter_held = true;
+                            self.game_time_accumulator = 0.0;
                             self.mode = AppMode::Running;
                         }
                         Err(e) => {
@@ -1609,6 +1621,7 @@ impl App {
     fn stop_running(&mut self) {
         self.audio_engine.stop_all();
         self.run_state = None;
+        self.game_time_accumulator = 0.0;
         self.mode = AppMode::Terminal;
     }
 
@@ -1626,10 +1639,10 @@ impl App {
             return;
         }
 
-        let vm = match self.run_state.as_mut() {
-            Some(vm) => vm,
-            None => return,
-        };
+        let steps = game_steps_due(&mut self.game_time_accumulator, get_frame_time() as f64);
+        if steps == 0 {
+            return;
+        }
 
         let mut buttons = sample_buttons();
         if self.run_enter_held {
@@ -1639,6 +1652,20 @@ impl App {
                 self.run_enter_held = false;
             }
         }
+
+        for _ in 0..steps {
+            if !self.step_running(buttons) {
+                break;
+            }
+        }
+    }
+
+    fn step_running(&mut self, buttons: u8) -> bool {
+        let vm = match self.run_state.as_mut() {
+            Some(vm) => vm,
+            None => return false,
+        };
+
         vm.memory[SCREEN_BUTTONS] = buttons;
         vm.current_time = get_time();
 
@@ -1662,6 +1689,7 @@ impl App {
                 }
                 vm.memory[WAVE_RAM_START..WAVE_RAM_START + WAVE_RAM_SIZE]
                     .copy_from_slice(&self.audio_engine.wave_ram());
+                true
             }
             Ok(VmResult::Halted) => {
                 for line in vm.trace_output.drain(..) {
@@ -1671,11 +1699,13 @@ impl App {
                     std::process::exit(0);
                 }
                 self.stop_running();
+                false
             }
-            Ok(VmResult::Continue) => {}
+            Ok(VmResult::Continue) => true,
             Err(e) => {
                 self.terminal.push_output(&format!("runtime error: {e}"));
                 self.stop_running();
+                false
             }
         }
     }
@@ -2069,7 +2099,10 @@ impl App {
         }
     }
 
-    pub fn draw(&self) {
+    pub fn draw(&mut self) {
+        if self.mode == AppMode::Running {
+            self.update_game_texture();
+        }
         let helpers = DrawHelpers::new(&self.font, 1.0);
 
         // Set camera to render target (160x144, top-left origin)
@@ -2083,7 +2116,7 @@ impl App {
 
         if self.mode == AppMode::Running {
             clear_background(COLOR_BLACK);
-            self.draw_running(&helpers);
+            self.draw_running();
         } else {
             let background_mode = match self.mode {
                 AppMode::SaveDialog => self.save_return_mode,
@@ -2159,20 +2192,39 @@ impl App {
         );
     }
 
-    fn draw_running(&self, helpers: &DrawHelpers) {
-        let vm = match self.run_state.as_ref() {
-            Some(vm) => vm,
-            None => return,
+    fn update_game_texture(&mut self) {
+        const PALETTE: [[u8; 4]; 4] = [
+            [0, 0, 0, 255],
+            [85, 85, 85, 255],
+            [170, 170, 170, 255],
+            [255, 255, 255, 255],
+        ];
+        let Some(vm) = self.run_state.as_ref() else {
+            return;
         };
-        let palette = [COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE];
+        let width = SCREEN_WIDTH as usize;
         for y in 0..SCREEN_HEIGHT {
             for x in 0..SCREEN_WIDTH {
                 let pixel = vm.pget(x as i32, y as i32) as usize;
-                if pixel != 0 {
-                    helpers.draw_rect(x as f32, y as f32, 1.0, 1.0, palette[pixel]);
-                }
+                let offset = (y as usize * width + x as usize) * 4;
+                self.game_pixels[offset..offset + 4].copy_from_slice(&PALETTE[pixel]);
             }
         }
+        self.game_texture
+            .update_from_bytes(SCREEN_WIDTH, SCREEN_HEIGHT, &self.game_pixels);
+    }
+
+    fn draw_running(&self) {
+        draw_texture_ex(
+            &self.game_texture,
+            0.0,
+            0.0,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32)),
+                ..Default::default()
+            },
+        );
     }
 
     fn draw_search_hint(&self, helpers: &DrawHelpers) {
@@ -2524,6 +2576,22 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
     (source, spr, map, waves, sfx)
 }
 
+fn game_steps_due(accumulator: &mut f64, elapsed: f64) -> u32 {
+    const EPSILON: f64 = 1e-9;
+    let max_elapsed = GAME_FRAME_TIME * MAX_CATCH_UP_STEPS as f64;
+    *accumulator += elapsed.clamp(0.0, max_elapsed);
+
+    let mut steps = 0;
+    while steps < MAX_CATCH_UP_STEPS && *accumulator + EPSILON >= GAME_FRAME_TIME {
+        *accumulator = (*accumulator - GAME_FRAME_TIME).max(0.0);
+        steps += 1;
+    }
+    if *accumulator >= GAME_FRAME_TIME {
+        *accumulator %= GAME_FRAME_TIME;
+    }
+    steps
+}
+
 fn sample_buttons() -> u8 {
     let mut b = 0u8;
     if is_key_down(KeyCode::Left) {
@@ -2676,5 +2744,39 @@ mod tests {
         assert_eq!(strip_html_extension("mygame.html"), "mygame");
         assert_eq!(strip_html_extension("mygame.HTML"), "mygame");
         assert_eq!(strip_html_extension("mygame"), "mygame");
+    }
+
+    #[test]
+    fn game_clock_runs_at_60_hz_on_60_hz_display() {
+        let mut accumulator = 0.0;
+        let ticks: u32 = (0..600)
+            .map(|_| game_steps_due(&mut accumulator, 1.0 / 60.0))
+            .sum();
+        assert_eq!(ticks, 600);
+        assert!(accumulator < GAME_FRAME_TIME);
+    }
+
+    #[test]
+    fn game_clock_runs_at_60_hz_on_120_hz_display() {
+        let mut accumulator = 0.0;
+        let ticks: u32 = (0..1200)
+            .map(|_| game_steps_due(&mut accumulator, 1.0 / 120.0))
+            .sum();
+        assert_eq!(ticks, 600);
+        assert!(accumulator < GAME_FRAME_TIME);
+    }
+
+    #[test]
+    fn game_clock_catches_up_on_30_hz_display() {
+        let mut accumulator = 0.0;
+        assert_eq!(game_steps_due(&mut accumulator, 1.0 / 30.0), 2);
+    }
+
+    #[test]
+    fn game_clock_caps_long_stall() {
+        let mut accumulator = 0.0;
+        assert_eq!(game_steps_due(&mut accumulator, 10.0), MAX_CATCH_UP_STEPS);
+        assert_eq!(game_steps_due(&mut accumulator, 0.0), 0);
+        assert!(accumulator < GAME_FRAME_TIME);
     }
 }

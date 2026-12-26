@@ -21,6 +21,11 @@ pub const COLOR_WHITE: Color = Color::new(1.0, 1.0, 1.0, 1.0);
 // Cursor blink rate (in seconds)
 pub const CURSOR_BLINK_RATE: f64 = 0.5;
 
+// Console frame pacing
+pub const GAME_FPS: f64 = 60.0;
+pub const GAME_FRAME_TIME: f64 = 1.0 / GAME_FPS;
+pub const MAX_CATCH_UP_STEPS: u32 = 4;
+
 // Scrollbar dimensions
 pub const SCROLLBAR_WIDTH: u32 = 4;
 

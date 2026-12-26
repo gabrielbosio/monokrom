@@ -52,8 +52,14 @@ function _mkr_sapp_modifiers(e) {
 // the focused element on Esc (even with preventDefault), which would leave
 // canvas.onkeydown deaf to subsequent presses. stopPropagation avoids double
 // dispatch when the canvas is still focused.
+// The browser reserves Esc to exit iframe fullscreen (such as itch.io's
+// fullscreen button), so Backquote (`) is an alias for Escape on web.
+function _mkr_is_escape(e) {
+    return e.key === "Escape" || e.code === "Backquote";
+}
+
 document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") {
+    if (_mkr_is_escape(e)) {
         e.preventDefault();
         e.stopPropagation();
         if (typeof wasm_exports !== "undefined" && wasm_exports) {
@@ -85,7 +91,7 @@ document.addEventListener("keydown", function (e) {
 }, true);
 
 document.addEventListener("keyup", function (e) {
-    if (e.key === "Escape") {
+    if (_mkr_is_escape(e)) {
         e.stopPropagation();
         if (typeof wasm_exports !== "undefined" && wasm_exports) {
             wasm_exports.key_up(_MKR_SAPP_ESCAPE, _mkr_sapp_modifiers(e));

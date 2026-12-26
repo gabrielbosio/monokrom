@@ -19,8 +19,8 @@
         canvas {
             image-rendering: pixelated;
             image-rendering: crisp-edges;
-            width: 640px;
-            height: 576px;
+            width: 100vw;
+            height: 100vh;
         }
         #storage-warning {
             display: none;
@@ -64,21 +64,5 @@
     <script src="monokrom_bindgen.js"></script>
     <script>load("monokrom.wasm");</script>
     <!--MKR_RUNTIME_SCRIPTS_END-->
-    <script>
-    // Scale canvas to fit viewport without changing buffer size.
-    // Integer scale only so each emulated pixel stays a uniform square.
-    (function() {
-        var canvas = document.getElementById('glcanvas');
-        function fit() {
-            var sx = window.innerWidth / 640;
-            var sy = window.innerHeight / 576;
-            var s = Math.min(sx, sy);
-            s = s >= 1 ? Math.floor(s) : s;
-            canvas.style.transform = s !== 1 ? 'scale(' + s + ')' : '';
-        }
-        window.addEventListener('resize', fit);
-        fit();
-    })();
-    </script>
 </body>
 </html>
