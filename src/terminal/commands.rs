@@ -1,5 +1,6 @@
 pub const COMMAND_NAMES: &[&str] = &[
-    "clear", "cp", "example", "export", "help", "ls", "new", "open", "rm", "run", "save", "stat",
+    "clear", "cp", "example", "export", "help", "import", "ls", "new", "open", "rm", "run", "save",
+    "stat",
 ];
 
 pub enum TerminalCommand {
@@ -10,7 +11,8 @@ pub enum TerminalCommand {
     Rm(String),
     Cp(String, String),
     Example(Option<String>),
-    Export(String),
+    Export { project: bool },
+    Import,
     Run,
     Stat,
     Clear,
@@ -71,10 +73,22 @@ pub fn parse_command(input: &str) -> TerminalCommand {
             _ => TerminalCommand::Unknown("cp: usage: cp <src> <dst>".to_string()),
         },
         "example" => TerminalCommand::Example(arg.map(|(s, _)| s.to_string())),
-        "export" => match arg {
-            Some((name, _)) => TerminalCommand::Export(name.to_string()),
-            None => TerminalCommand::Unknown("export: usage: export <name>".to_string()),
-        },
+        "export" => {
+            if rest.is_empty() {
+                TerminalCommand::Export { project: false }
+            } else if rest == "-m" {
+                TerminalCommand::Export { project: true }
+            } else {
+                TerminalCommand::Unknown("export: usage: export [-m]".to_string())
+            }
+        }
+        "import" => {
+            if rest.is_empty() {
+                TerminalCommand::Import
+            } else {
+                TerminalCommand::Unknown("import: usage: import".to_string())
+            }
+        }
         "run" => TerminalCommand::Run,
         "stat" => TerminalCommand::Stat,
         "clear" => TerminalCommand::Clear,
@@ -316,17 +330,46 @@ mod tests {
     }
 
     #[test]
-    fn parse_export_with_name() {
-        match parse_command("export mygame") {
-            TerminalCommand::Export(name) => assert_eq!(name, "mygame"),
-            _ => panic!("expected Export"),
-        }
+    fn parse_export() {
+        assert!(matches!(
+            parse_command("export"),
+            TerminalCommand::Export { project: false }
+        ));
     }
 
     #[test]
-    fn parse_export_missing_name() {
+    fn parse_export_project() {
         assert!(matches!(
-            parse_command("export"),
+            parse_command("export -m"),
+            TerminalCommand::Export { project: true }
+        ));
+    }
+
+    #[test]
+    fn parse_export_rejects_arguments() {
+        assert!(matches!(
+            parse_command("export mygame"),
+            TerminalCommand::Unknown(_)
+        ));
+        assert!(matches!(
+            parse_command("export -x"),
+            TerminalCommand::Unknown(_)
+        ));
+        assert!(matches!(
+            parse_command("export -m extra"),
+            TerminalCommand::Unknown(_)
+        ));
+    }
+
+    #[test]
+    fn parse_import() {
+        assert!(matches!(parse_command("import"), TerminalCommand::Import));
+    }
+
+    #[test]
+    fn parse_import_rejects_arguments() {
+        assert!(matches!(
+            parse_command("import mygame.mkr"),
             TerminalCommand::Unknown(_)
         ));
     }

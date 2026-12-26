@@ -41,6 +41,7 @@ enum PendingAction {
     None,
     NewFile,
     OpenNamed(String),
+    ImportSave,
 }
 
 struct EditorState {
@@ -142,6 +143,9 @@ pub struct App {
     message_return_mode: AppMode,
     save_return_mode: AppMode,
     pending_action: PendingAction,
+    pending_import: Option<(String, String)>,
+    #[cfg(target_arch = "wasm32")]
+    export_save_reset_pending: bool,
 
     // Clipboard
     clipboard: operations::Clipboard,
@@ -276,6 +280,9 @@ impl App {
             message_return_mode: AppMode::Editing,
             save_return_mode: AppMode::Editing,
             pending_action: PendingAction::None,
+            pending_import: None,
+            #[cfg(target_arch = "wasm32")]
+            export_save_reset_pending: false,
 
             clipboard,
             paste_cache: None,
@@ -376,10 +383,29 @@ impl App {
 
         #[cfg(target_arch = "wasm32")]
         if let Some(result) = web_io::take_export_result() {
+            let reset_save = self.export_save_reset_pending;
+            self.export_save_reset_pending = false;
             match result {
-                Ok(filename) => self.terminal.push_output(&format!("exported: {filename}")),
+                Ok(Some(filename)) => {
+                    if reset_save {
+                        let save_id = strip_html_extension(&filename);
+                        if let Err(e) = filesystem::clear_save_file(
+                            &filesystem::project_save_location(save_id.to_string()),
+                        ) {
+                            self.terminal
+                                .push_output(&format!("warning: could not clear saved state: {e}"));
+                        }
+                    }
+                    self.terminal.push_output(&format!("exported: {filename}"));
+                }
+                Ok(None) => {}
                 Err(e) => self.terminal.push_output(&format!("error: {e}")),
             }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        if let Some((name, content)) = web_io::take_pending_upload() {
+            self.begin_import(name, content);
         }
 
         if self.mode.is_editor_mode() {
@@ -866,7 +892,11 @@ impl App {
         }
     }
 
-    fn export_game(&mut self, name: &str) {
+    fn default_export_name(&self) -> String {
+        default_export_name(self.current_filename.as_deref())
+    }
+
+    fn export_player(&mut self) {
         let source = self.editor.buffer.to_string();
         if source.is_empty() {
             self.terminal.push_output("(empty buffer)");
@@ -881,17 +911,36 @@ impl App {
                 return;
             }
         };
+        let default_name = self.default_export_name();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let save_location =
-                filesystem::SaveLocation::new(name, std::env::current_dir().unwrap_or_default());
+            let Some(path) = rfd::FileDialog::new()
+                .set_title("Export Game")
+                .set_file_name(&default_name)
+                .save_file()
+            else {
+                return;
+            };
+            let Some(file_name) = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| !name.is_empty())
+                .map(|name| name.to_string())
+            else {
+                self.terminal.push_output("error: invalid filename");
+                return;
+            };
+            let save_location = filesystem::SaveLocation::new(
+                file_name.clone(),
+                path.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+            );
             if let Err(e) = filesystem::clear_save_file(&save_location) {
                 self.terminal
                     .push_output(&format!("warning: could not clear saved state: {e}"));
             }
             let bc_bytes = bc.serialize();
             let mut payload: Vec<u8> = Vec::new();
-            let id_bytes = name.as_bytes();
+            let id_bytes = file_name.as_bytes();
             payload.extend(&(id_bytes.len() as u32).to_le_bytes());
             payload.extend(id_bytes);
             payload.extend(&(bc_bytes.len() as u32).to_le_bytes());
@@ -900,22 +949,50 @@ impl App {
             payload.extend(&self.map_editor.data);
             payload.extend(&self.sound_data.to_wave_bytes());
             payload.extend(&self.sound_data.to_sfx_bytes());
-            self.export_native(name, &payload);
+            self.export_native(&path, &payload);
         }
         #[cfg(target_arch = "wasm32")]
         {
             drop(bc);
-            let save_location = filesystem::project_save_location(name.to_string());
-            if let Err(e) = filesystem::clear_save_file(&save_location) {
-                self.terminal
-                    .push_output(&format!("warning: could not clear saved state: {e}"));
+            self.export_save_reset_pending = true;
+            let full_source = self.project_source();
+            let html = build_export_html(&full_source);
+            let filename = format!("{default_name}.html");
+            web_io::export_game(&filename, &html);
+        }
+    }
+
+    fn export_project(&mut self) {
+        let content = self.project_source();
+        let filename = format!("{}.mkr", self.default_export_name());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = rfd::FileDialog::new()
+                .set_title("Export Project")
+                .add_filter("Monokrom", &["mkr"])
+                .set_file_name(&filename)
+                .save_file()
+            else {
+                return;
+            };
+            let path = ensure_mkr_extension(path);
+            match std::fs::write(&path, &content) {
+                Ok(()) => self
+                    .terminal
+                    .push_output(&format!("exported: {}", path.display())),
+                Err(e) => self
+                    .terminal
+                    .push_output(&format!("error writing file: {e}")),
             }
-            self.export_wasm(name);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            web_io::save_project(&filename, &content);
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn export_native(&mut self, name: &str, payload: &[u8]) {
+    fn export_native(&mut self, out_path: &std::path::Path, payload: &[u8]) {
         let exe = match std::env::current_exe() {
             Ok(p) => p,
             Err(e) => {
@@ -937,14 +1014,13 @@ impl App {
         output.extend(&(payload.len() as u32).to_le_bytes());
         output.extend(b"MKRM");
 
-        let out_path = std::env::current_dir().unwrap_or_default().join(name);
-        match std::fs::write(&out_path, &output) {
+        match std::fs::write(out_path, &output) {
             Ok(()) => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     let _ =
-                        std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(0o755));
+                        std::fs::set_permissions(out_path, std::fs::Permissions::from_mode(0o755));
                 }
                 self.terminal
                     .push_output(&format!("exported: {}", out_path.display()));
@@ -954,14 +1030,6 @@ impl App {
                     .push_output(&format!("error writing file: {e}"));
             }
         }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn export_wasm(&mut self, name: &str) {
-        let full_source = self.project_source();
-        let html = build_export_html(name, &full_source);
-        let filename = format!("{name}.html");
-        web_io::export_game(&filename, &html);
     }
 
     fn handle_file_action(&mut self, action: EditorAction) {
@@ -1000,6 +1068,7 @@ impl App {
             DialogResult::Confirm(name) => name,
             DialogResult::Reject | DialogResult::Cancel => {
                 self.pending_action = PendingAction::None;
+                self.pending_import = None;
                 self.mode = self.save_return_mode;
                 return;
             }
@@ -1030,34 +1099,36 @@ impl App {
     }
 
     fn update_close_confirm(&mut self) {
-        if let Some(result) = self.confirm_dialog.update() {
-            match result {
-                DialogResult::Confirm(_) => {
-                    // User wants to save ('y')
-                    self.save_return_mode = AppMode::Editing;
-                    if self.current_filename.is_some() {
-                        self.save_current_file();
-                        self.after_close_confirm_action();
-                        return;
-                    } else {
-                        // Need to ask for filename first
-                        self.mode = AppMode::SaveDialog;
-                        self.input_dialog.show("Save as:");
-                        return; // Don't change mode yet, save dialog will handle it
-                    }
-                }
-                DialogResult::Reject => {
-                    // User doesn't want to save ('n')
+        let Some(result) = self.confirm_dialog.update() else {
+            return;
+        };
+        match result {
+            DialogResult::Confirm(_) => {
+                // User wants to save ('y')
+                self.save_return_mode = AppMode::Editing;
+                if self.current_filename.is_some() {
+                    self.save_current_file();
                     self.after_close_confirm_action();
                     return;
-                }
-                DialogResult::Cancel => {
-                    // User pressed Escape - cancel the prompt, go back to editing
-                    self.pending_action = PendingAction::None;
+                } else {
+                    // Need to ask for filename first
+                    self.mode = AppMode::SaveDialog;
+                    self.input_dialog.show("Save as:");
+                    return; // Don't change mode yet, save dialog will handle it
                 }
             }
-            self.mode = AppMode::Editing;
+            DialogResult::Reject => {
+                // User doesn't want to save ('n')
+                self.after_close_confirm_action();
+                return;
+            }
+            DialogResult::Cancel => {
+                // User pressed Escape - cancel the prompt, go back to editing
+                self.pending_action = PendingAction::None;
+                self.pending_import = None;
+            }
         }
+        self.mode = AppMode::Editing;
     }
 
     fn after_close_confirm_action(&mut self) {
@@ -1076,6 +1147,7 @@ impl App {
                 self.create_new_file();
                 self.mode = AppMode::Editing;
             }
+            PendingAction::ImportSave => self.finish_pending_import(),
             PendingAction::None => {}
         }
     }
@@ -1446,20 +1518,51 @@ impl App {
     fn open_file(&mut self, filename: &str) -> bool {
         match filesystem::read_file(filename) {
             Ok(content) => {
-                let (source, spr, map, waves, sfx) = split_data_sections(&content);
-                let mut data = SoundData::default();
-                data.set_wave_bytes(&waves);
-                data.set_sfx_bytes(&sfx);
-                self.reset_assets();
-                self.sprite_editor.data = spr;
-                self.map_editor.data = map;
-                self.sound_data = data;
-                self.audio_engine.set_data(self.sound_data.clone());
-                self.reset_editor(TextBuffer::from_str(source), Some(filename.to_string()));
+                self.load_project(&content, Some(filename));
                 true
             }
             Err(_) => false,
         }
+    }
+
+    fn load_project(&mut self, content: &str, filename: Option<&str>) {
+        let (source, spr, map, waves, sfx) = split_data_sections(content);
+        let mut data = SoundData::default();
+        data.set_wave_bytes(&waves);
+        data.set_sfx_bytes(&sfx);
+        self.reset_assets();
+        self.sprite_editor.data = spr;
+        self.map_editor.data = map;
+        self.sound_data = data;
+        self.audio_engine.set_data(self.sound_data.clone());
+        self.reset_editor(
+            TextBuffer::from_str(source),
+            filename.map(|name| name.to_string()),
+        );
+    }
+
+    fn begin_import(&mut self, filename: String, content: String) {
+        if !filesystem::is_valid_project_filename(&filename) {
+            self.terminal
+                .push_output("error: import requires a valid .mkr filename");
+            return;
+        }
+        self.pending_import = Some((filename, content));
+        if self.is_modified {
+            self.stage_close_confirm(PendingAction::ImportSave);
+        } else {
+            self.finish_pending_import();
+        }
+    }
+
+    fn finish_pending_import(&mut self) {
+        let Some((filename, content)) = self.pending_import.take() else {
+            return;
+        };
+        self.load_project(&content, None);
+        self.is_modified = true;
+        self.terminal.push_output(&format!("imported {filename}"));
+        self.mode = AppMode::Editing;
     }
 
     fn create_new_file(&mut self) {
@@ -1697,7 +1800,49 @@ impl App {
                         .push_output(&format!("unknown example: {name}")),
                 },
             },
-            TerminalCommand::Export(name) => self.export_game(&name),
+            TerminalCommand::Export { project } => {
+                if project {
+                    self.export_project();
+                } else {
+                    self.export_player();
+                }
+            }
+            TerminalCommand::Import => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let Some(path) = rfd::FileDialog::new()
+                        .set_title("Import Project")
+                        .add_filter("Monokrom", &["mkr"])
+                        .pick_file()
+                    else {
+                        return;
+                    };
+                    let filename = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map(|name| name.to_string());
+                    let Some(filename) = filename else {
+                        self.terminal.push_output("error: invalid filename");
+                        return;
+                    };
+                    if !filesystem::is_valid_project_filename(&filename) {
+                        self.terminal
+                            .push_output("error: import requires a valid .mkr filename");
+                        return;
+                    }
+                    match std::fs::read_to_string(&path) {
+                        Ok(content) => self.begin_import(filename, content),
+                        Err(e) => {
+                            self.terminal
+                                .push_output(&format!("error reading file: {e}"));
+                        }
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    web_io::request_upload();
+                }
+            }
             TerminalCommand::Run => self.run_program(),
             TerminalCommand::Stat => {
                 let source = self.editor.buffer.to_string();
@@ -1734,7 +1879,8 @@ impl App {
                 self.terminal.push_output("  cp <s> <d>  copy file");
                 self.terminal.push_output("  example     list/load example");
                 self.terminal
-                    .push_output("  export <n>  export standalone game");
+                    .push_output("  export [-m] export game or project");
+                self.terminal.push_output("  import      import mkr file");
                 self.terminal.push_output("  run         run program");
                 self.terminal.push_output("  stat        bytecode size");
                 self.terminal.push_output("  clear       clear screen");
@@ -2243,22 +2389,43 @@ fn escape_js_string(s: &str) -> String {
         .replace('<', "\\x3c")
 }
 
+fn default_export_name(current_filename: Option<&str>) -> String {
+    let stem = current_filename.unwrap_or("game");
+    let stem = stem.strip_suffix(".mkr").unwrap_or(stem);
+    if stem.is_empty() {
+        "game".to_string()
+    } else {
+        stem.to_string()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_mkr_extension(path: std::path::PathBuf) -> std::path::PathBuf {
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some(name) if filesystem::is_mkr_filename(name) => path,
+        Some(name) => path.with_file_name(format!("{name}.mkr")),
+        None => path,
+    }
+}
+
 #[cfg(any(target_arch = "wasm32", test))]
-fn build_export_html(name: &str, full_source: &str) -> String {
+fn strip_html_extension(name: &str) -> &str {
+    if name.len() >= 5 && name[name.len() - 5..].eq_ignore_ascii_case(".html") {
+        &name[..name.len() - 5]
+    } else {
+        name
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn build_export_html(full_source: &str) -> String {
     const SCRIPTS_START: &str = "    <!--MKR_RUNTIME_SCRIPTS_START-->";
     const SCRIPTS_END: &str = "    <!--MKR_RUNTIME_SCRIPTS_END-->";
     let escaped_source = escape_js_string(full_source);
-    let escaped_id = escape_js_string(name);
-    let title = name
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;");
     let embedded = format!(
         r#"    <script>
     var MONOKROM_GAME_SOURCE = "{escaped_source}";
-    var MONOKROM_SAVE_ID = "{escaped_id}";
+    var MONOKROM_SAVE_ID = "__MKR_EXPORT_SAVE_ID__";
     </script>
     <!--MKR_RUNTIME_SCRIPTS-->
     <script>
@@ -2273,7 +2440,7 @@ fn build_export_html(name: &str, full_source: &str) -> String {
     );
     let html = include_str!("../web/index.html").replace(
         "<title>Monokrom</title>",
-        &format!("<title>{title}</title>"),
+        "<title>__MKR_EXPORT_TITLE__</title>",
     );
     let start = html
         .find(SCRIPTS_START)
@@ -2470,16 +2637,44 @@ mod tests {
 
     #[test]
     fn export_html_includes_runtime_placeholders_and_banner() {
-        let html = build_export_html("<mygame>", "fn main()\nend </script>");
-        assert!(html.contains("<title>&lt;mygame&gt;</title>"));
+        let html = build_export_html("fn main()\nend </script>");
+        assert!(html.contains("<title>__MKR_EXPORT_TITLE__</title>"));
         assert!(html.contains("<canvas id=\"glcanvas\""));
         assert!(!html.contains("src=\"gl.js\""));
         assert!(!html.contains("src=\"monokrom_bindgen.js\""));
         assert!(html.contains("<!--MKR_RUNTIME_SCRIPTS-->"));
         assert!(html.contains("__MKR_WASM_BASE64__"));
         assert!(html.contains("var MONOKROM_GAME_SOURCE = \"fn main()\\nend \\x3c/script>\";"));
-        assert!(html.contains("var MONOKROM_SAVE_ID = \"\\x3cmygame>\";"));
+        assert!(html.contains("var MONOKROM_SAVE_ID = \"__MKR_EXPORT_SAVE_ID__\";"));
         assert!(html.contains("id=\"storage-warning\""));
         assert!(html.contains("Browser storage is unavailable. Saves are disabled."));
+    }
+
+    #[test]
+    fn default_export_name_uses_project_stem() {
+        assert_eq!(default_export_name(Some("mygame.mkr")), "mygame");
+        assert_eq!(default_export_name(Some("mygame")), "mygame");
+        assert_eq!(default_export_name(None), "game");
+        assert_eq!(default_export_name(Some(".mkr")), "game");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn mkr_export_extension_is_enforced() {
+        assert_eq!(
+            ensure_mkr_extension(std::path::PathBuf::from("/tmp/game")),
+            std::path::PathBuf::from("/tmp/game.mkr")
+        );
+        assert_eq!(
+            ensure_mkr_extension(std::path::PathBuf::from("/tmp/game.mkr")),
+            std::path::PathBuf::from("/tmp/game.mkr")
+        );
+    }
+
+    #[test]
+    fn html_extension_is_stripped_case_insensitively() {
+        assert_eq!(strip_html_extension("mygame.html"), "mygame");
+        assert_eq!(strip_html_extension("mygame.HTML"), "mygame");
+        assert_eq!(strip_html_extension("mygame"), "mygame");
     }
 }

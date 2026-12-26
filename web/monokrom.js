@@ -176,46 +176,156 @@ function _mkrTriggerDownload(name, content, type) {
     URL.revokeObjectURL(a.href);
 }
 
-function _mkrExportGame(name, html) {
-    _mkrLoadRuntimeAssets()
-        .then(function (assets) {
-            var scripts = "";
-            for (var i = 0; i < assets.scripts.length; i++) {
-                scripts += "    <script>" + _mkrInlineScript(assets.scripts[i]) + "<" + "/script>\n";
-            }
-            var finalHtml = html.replace(
-                /<!--MKR_RUNTIME_SCRIPTS-->|__MKR_WASM_BASE64__/g,
-                function (placeholder) {
-                    if (placeholder === "__MKR_WASM_BASE64__") {
-                        return assets.wasmBase64;
-                    }
-                    return scripts;
-                }
-            );
-            _mkrTriggerDownload(name, finalHtml, "text/html");
-            if (
-                typeof wasm_exports !== "undefined" &&
-                wasm_exports &&
-                wasm_exports.monokrom_export_complete
-            ) {
-                wasm_exports.monokrom_export_complete(1);
-            }
-        })
-        .catch(function (err) {
-            console.error("Monokrom export failed:", err);
-            if (
-                typeof wasm_exports !== "undefined" &&
-                wasm_exports &&
-                wasm_exports.monokrom_export_complete
-            ) {
-                wasm_exports.monokrom_export_complete(0);
-            }
+function _mkrEscapeJsString(s) {
+    return s
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, "\\n")
+        .replace(/\r/g, "\\r")
+        .replace(/</g, "\\x3c");
+}
+
+function _mkrEscapeHtml(s) {
+    return s
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function _mkrCompleteSave(status, name) {
+    if (
+        typeof wasm_exports === "undefined" ||
+        !wasm_exports ||
+        !wasm_exports.monokrom_save_complete
+    ) {
+        return;
+    }
+    wasm_exports.monokrom_save_complete(status, js_object(name || ""));
+}
+
+function _mkrShowSavePicker(suggestedName, description, mime, extension) {
+    if (typeof window.showSaveFilePicker !== "function") {
+        return null;
+    }
+    try {
+        var types = [{ description: description, accept: {} }];
+        types[0].accept[mime] = [extension];
+        return window.showSaveFilePicker({
+            suggestedName: suggestedName,
+            types: types
         });
+    } catch (err) {
+        return Promise.reject(err);
+    }
+}
+
+async function _mkrWriteFileHandle(handle, content) {
+    var writable = await handle.createWritable();
+    await writable.write(content);
+    await writable.close();
+}
+
+function _mkrBuildExportHtml(template, assets, filename) {
+    var scripts = "";
+    for (var i = 0; i < assets.scripts.length; i++) {
+        scripts += "    <script>" + _mkrInlineScript(assets.scripts[i]) + "<" + "/script>\n";
+    }
+    var stem = filename.replace(/\.html$/i, "");
+    var escapedStem = _mkrEscapeJsString(stem);
+    var title = _mkrEscapeHtml(stem);
+    return template.replace(
+        /<!--MKR_RUNTIME_SCRIPTS-->|__MKR_WASM_BASE64__|__MKR_EXPORT_SAVE_ID__|__MKR_EXPORT_TITLE__/g,
+        function (placeholder) {
+            if (placeholder === "__MKR_WASM_BASE64__") {
+                return assets.wasmBase64;
+            }
+            if (placeholder === "__MKR_EXPORT_SAVE_ID__") {
+                return escapedStem;
+            }
+            if (placeholder === "__MKR_EXPORT_TITLE__") {
+                return title;
+            }
+            return scripts;
+        }
+    );
+}
+
+async function _mkrSaveProject(name, content) {
+    var handle = null;
+    var picker = _mkrShowSavePicker(name, "Monokrom project", "text/plain", ".mkr");
+    if (picker !== null) {
+        try {
+            handle = await picker;
+        } catch (err) {
+            if (err && err.name === "AbortError") {
+                _mkrCompleteSave(2, "");
+                return;
+            }
+            console.warn("Monokrom save picker failed:", err);
+        }
+    }
+    try {
+        if (handle !== null) {
+            await _mkrWriteFileHandle(handle, content);
+            _mkrCompleteSave(1, handle.name || name);
+        } else {
+            _mkrTriggerDownload(name, content, "text/plain");
+            _mkrCompleteSave(1, name);
+        }
+    } catch (err) {
+        console.error("Monokrom project save failed:", err);
+        _mkrCompleteSave(0, "");
+    }
+}
+
+async function _mkrExportGame(name, html) {
+    var handle = null;
+    var picker = _mkrShowSavePicker(name, "HTML document", "text/html", ".html");
+    if (picker !== null) {
+        try {
+            handle = await picker;
+        } catch (err) {
+            if (err && err.name === "AbortError") {
+                _mkrCompleteSave(2, "");
+                return;
+            }
+            console.warn("Monokrom export picker failed:", err);
+        }
+    }
+    try {
+        var assets = await _mkrLoadRuntimeAssets();
+        var filename = handle !== null ? (handle.name || name) : name;
+        var finalHtml = _mkrBuildExportHtml(html, assets, filename);
+        if (handle !== null) {
+            await _mkrWriteFileHandle(handle, finalHtml);
+        } else {
+            _mkrTriggerDownload(filename, finalHtml, "text/html");
+        }
+        _mkrCompleteSave(1, filename);
+    } catch (err) {
+        console.error("Monokrom export failed:", err);
+        _mkrCompleteSave(0, "");
+    }
 }
 
 // Monokrom miniquad plugin - game export and embedded game hooks
 miniquad_add_plugin({
     register_plugin: function (importObject) {
+        importObject.env.monokrom_save_project = function (
+            name_ptr,
+            name_len,
+            data_ptr,
+            data_len
+        ) {
+            var name_buf = new Uint8Array(wasm_memory.buffer, name_ptr, name_len);
+            var name = new TextDecoder().decode(name_buf);
+            var data_buf = new Uint8Array(wasm_memory.buffer, data_ptr, data_len);
+            var content = new TextDecoder().decode(data_buf);
+            _mkrSaveProject(name, content);
+        };
+
         importObject.env.monokrom_export_game = function (
             name_ptr,
             name_len,
@@ -227,6 +337,33 @@ miniquad_add_plugin({
             var html_buf = new Uint8Array(wasm_memory.buffer, html_ptr, html_len);
             var html = new TextDecoder().decode(html_buf);
             _mkrExportGame(name, html);
+        };
+
+        importObject.env.monokrom_request_upload = function () {
+            var input = document.createElement("input");
+            input.type = "file";
+            input.accept = ".mkr";
+            input.onchange = function (e) {
+                var file = e.target.files[0];
+                if (!file) return;
+                var reader = new FileReader();
+                reader.onload = function (ev) {
+                    if (
+                        typeof wasm_exports !== "undefined" &&
+                        wasm_exports &&
+                        wasm_exports.monokrom_upload_complete
+                    ) {
+                        var name = js_object(file.name);
+                        var content = js_object(ev.target.result);
+                        wasm_exports.monokrom_upload_complete(name, content);
+                    }
+                };
+                reader.onerror = function () {
+                    console.error("Monokrom import read failed:", reader.error);
+                };
+                reader.readAsText(file);
+            };
+            input.click();
         };
 
         importObject.env.monokrom_get_save_id = function () {
