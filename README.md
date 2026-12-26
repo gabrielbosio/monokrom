@@ -53,7 +53,8 @@ This section shows how to navigate through each screen. Depending on the screen,
 - `stat`: show bytecode size vs limit
 - `new` / `open <file>` / `save <file>`: file operations
 - `ls` / `rm <file>` / `cp <src> <dst>`: file management
-- `export <name>`: export game as a standalone binary or HTML file, see [Exporting](#exporting) for further details.
+- `export [-m]`: if `-m` is present, export game as a `.mkr` file, otherwise export game as standalone binary or HTML file, see [Exporting standalone programs](#exporting-standalone-programs) for further details.
+- `import`: imports `.mkr` file as an unsaved game.
 - `example`: list/load built-in examples
 - `clear`: clear the terminal
 - `help`: show all commands
@@ -145,9 +146,9 @@ This section shows how to navigate through each screen. Depending on the screen,
 - **Delete/Backspace** remove note, put rest or remove rest in selected cell
 - **Ctrl+C/V** copy/paste selected event
 
-### Exporting
+### Exporting standalone programs
 
-The `export` command bundles your game with the Monokrom engine so it can run directly without the editor.
+The `export` command without the `-m` flag present opens the save dialog to choose the file name and destination and bundles your game with the Monokrom engine so it can run directly without the editor. If, for instance, the file name chosen is `mygame` then:
 
-- **Native**: `export mygame` creates a self-contained executable. Run it with `./mygame`.
-- **WASM**: `export mygame` downloads the self-contained `mygame.html`. Run it with your browser of preference.
+- **Native**: `export` creates the self-contained executable `mygame`. Run it with `./mygame`.
+- **WASM**: `export` downloads the self-contained `mygame.html`. Run it with your browser of preference.
