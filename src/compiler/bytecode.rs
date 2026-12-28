@@ -421,6 +421,12 @@ pub struct Bytecode {
     pub globals_size: u16,
 }
 
+impl Default for Bytecode {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Bytecode {
     pub fn new() -> Self {
         Self {

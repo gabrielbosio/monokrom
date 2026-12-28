@@ -70,7 +70,7 @@ document.addEventListener("keydown", function (e) {
     // Alt+key: block OS special char insertion for app shortcuts
     if (e.altKey) {
         var k = e.key.toLowerCase();
-        if ("sonzyxcvafrdi".indexOf(k) !== -1) {
+        if ("sonzyxcvafrdib".indexOf(k) !== -1) {
             e.preventDefault();
         }
         // Alt+arrows: block browser back/forward; Alt+Del/Bksp: block browser actions
@@ -371,6 +371,10 @@ miniquad_add_plugin({
             };
             input.click();
         };
+
+        // Explorer-only hooks. The explorer page overrides these with its own plugin.
+        importObject.env.monokrom_explorer_request_directory = function () {};
+        importObject.env.monokrom_explorer_set_running = function () {};
 
         importObject.env.monokrom_get_save_id = function () {
             return js_object(

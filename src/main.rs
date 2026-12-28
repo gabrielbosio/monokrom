@@ -1,33 +1,23 @@
-mod app;
-mod audio;
-mod compiler;
-mod config;
-mod editor;
-mod filesystem;
-mod hex;
-mod input;
-mod render;
-mod terminal;
-mod ui;
-mod vm;
-
 use macroquad::prelude::*;
 
-use app::App;
+use monokrom::app::{self, App};
 #[cfg(not(target_arch = "wasm32"))]
-use config::{MAP_REGION_SIZE, SPRITE_REGION_SIZE, WAVE_TABLE_REGION_SIZE};
-
-use vm::Vm;
+use monokrom::config::{MAP_REGION_SIZE, SPRITE_REGION_SIZE, WAVE_TABLE_REGION_SIZE};
 
 #[cfg(not(target_arch = "wasm32"))]
-use compiler::bytecode::Bytecode;
+use monokrom::compiler::bytecode::Bytecode;
+use monokrom::filesystem;
+#[cfg(not(target_arch = "wasm32"))]
+use monokrom::vm::Vm;
 
 #[cfg(target_arch = "wasm32")]
-use app::split_data_sections;
+use monokrom::app::split_data_sections;
 #[cfg(target_arch = "wasm32")]
-use compiler::compile;
+use monokrom::compiler::compile;
 #[cfg(target_arch = "wasm32")]
-use filesystem::web_io::{get_embedded_save_id, get_embedded_source};
+use monokrom::filesystem::web_io::{get_embedded_save_id, get_embedded_source};
+#[cfg(target_arch = "wasm32")]
+use monokrom::vm::Vm;
 
 fn window_conf() -> Conf {
     Conf {
@@ -135,8 +125,9 @@ async fn main() {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::audio::format::{read_sfx_memory, Event, SoundData};
-    use crate::config::MUSIC_CHANNELS;
+    use monokrom::audio::format::{read_sfx_memory, Event, SoundData};
+    use monokrom::compiler;
+    use monokrom::config::MUSIC_CHANNELS;
 
     #[test]
     fn payload_loads_sfx_speeds() {
@@ -162,8 +153,8 @@ mod tests {
         let mut vm = Vm::new(&bc, 0.0).unwrap();
         let data_start = 4 + save_id.len() + 4 + bc_bytes.len();
         apply_data_sections(&mut vm, &payload, data_start);
-        assert_eq!(vm.memory[crate::config::SFX_SPEED_TABLE_START + 3], 123);
-        assert_eq!(vm.memory[crate::config::SONG_LENGTH_TABLE_START + 3], 1);
+        assert_eq!(vm.memory[monokrom::config::SFX_SPEED_TABLE_START + 3], 123);
+        assert_eq!(vm.memory[monokrom::config::SONG_LENGTH_TABLE_START + 3], 1);
         assert_eq!(read_sfx_memory(&vm.memory), data.to_sfx_bytes());
     }
 }

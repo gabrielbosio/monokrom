@@ -21,6 +21,7 @@ use crate::input::{
     get_editor_action, get_terminal_action, is_shift_pressed, is_shortcut_modifier_pressed,
     EditorAction,
 };
+use crate::launcher::{LaunchTarget, Launcher};
 use crate::render::highlight::{self, CharStyle};
 use crate::render::{BitmapFont, DrawHelpers, ScrollbarState};
 use crate::terminal::{complete, parse_command, TerminalCommand, TerminalState, COMMAND_NAMES};
@@ -65,6 +66,13 @@ struct SearchState {
     is_replacing: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunOrigin {
+    Editor,
+    Standalone,
+    Launcher,
+}
+
 /// Application state modes
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppMode {
@@ -94,6 +102,8 @@ pub enum AppMode {
     WaveEditor,
     /// SFX editor
     SfxEditor,
+    /// Standalone game launcher
+    Launcher,
 }
 
 impl AppMode {
@@ -168,7 +178,7 @@ pub struct App {
 
     // VM
     run_state: Option<Vm>,
-    player_mode: bool,
+    run_origin: RunOrigin,
     /// True while the Enter used to launch the program is still held, so it
     /// isn't delivered to the game.
     run_enter_held: bool,
@@ -188,6 +198,9 @@ pub struct App {
     // Audio
     audio_engine: SoundEngine,
     audio_output: Option<AudioOutput>,
+
+    // Game explorer
+    launcher: Option<Launcher>,
 }
 
 impl App {
@@ -196,18 +209,36 @@ impl App {
         t.push_output("monokrom");
         t.push_output("type 'help' for commands");
         t.push_output("");
-        Self::init(AppMode::Terminal, t, None, false).await
+        Self::init(AppMode::Terminal, t, None, RunOrigin::Editor).await
     }
 
     pub async fn new_player(vm: Vm) -> Self {
-        Self::init(AppMode::Running, TerminalState::new(), Some(vm), true).await
+        Self::init(
+            AppMode::Running,
+            TerminalState::new(),
+            Some(vm),
+            RunOrigin::Standalone,
+        )
+        .await
+    }
+
+    pub async fn new_launcher(initial_directory: Option<std::path::PathBuf>) -> Self {
+        let mut app = Self::init(
+            AppMode::Launcher,
+            TerminalState::new(),
+            None,
+            RunOrigin::Launcher,
+        )
+        .await;
+        app.launcher = Some(Launcher::new(initial_directory));
+        app
     }
 
     async fn init(
         mode: AppMode,
         terminal: TerminalState,
         mut run_state: Option<Vm>,
-        player_mode: bool,
+        run_origin: RunOrigin,
     ) -> Self {
         let sound_data = if let Some(vm) = run_state.as_mut() {
             let mut data = SoundData::default();
@@ -307,7 +338,7 @@ impl App {
             highlight_valid: false,
 
             run_state,
-            player_mode,
+            run_origin,
             run_enter_held: false,
             game_time_accumulator: 0.0,
 
@@ -320,6 +351,8 @@ impl App {
 
             audio_engine,
             audio_output,
+
+            launcher: None,
         }
     }
 
@@ -391,6 +424,10 @@ impl App {
             self.update_running();
             return;
         }
+        if self.mode == AppMode::Launcher {
+            self.update_launcher();
+            return;
+        }
 
         #[cfg(target_arch = "wasm32")]
         if let Some(result) = web_io::take_export_result() {
@@ -451,7 +488,8 @@ impl App {
             AppMode::ReplaceDialog => self.update_replace_dialog(),
             AppMode::GoToLineDialog => self.update_goto_line_dialog(),
             AppMode::Message => self.update_message_dialog(),
-            AppMode::Running
+            AppMode::Launcher
+            | AppMode::Running
             | AppMode::SpriteEditor
             | AppMode::MapEditor
             | AppMode::WaveEditor
@@ -858,47 +896,100 @@ impl App {
         if source.is_empty() {
             self.terminal.push_output("(empty buffer)");
             self.mode = AppMode::Terminal;
-        } else {
-            match compiler::compile(&source) {
-                Ok(bc) => {
-                    if let Some(ref location) = save_location {
-                        if let Err(e) = filesystem::clear_save_file(location) {
-                            self.terminal
-                                .push_output(&format!("warning: could not clear saved state: {e}"));
-                        }
-                    }
-                    match Vm::new(&bc, get_time()) {
-                        Ok(mut vm) => {
-                            vm.set_save_location(save_location.clone());
-                            let waves = self.sound_data.to_wave_bytes();
-                            let sfx = self.sound_data.to_sfx_bytes();
-                            apply_project_data(
-                                &mut vm.memory,
-                                &self.sprite_editor.data,
-                                &self.map_editor.data,
-                                &waves,
-                                &sfx,
-                            );
-                            self.audio_engine.stop_all();
-                            self.audio_engine.set_data(self.sound_data.clone());
-                            self.audio_engine
-                                .set_apu_state(15, 15, 0xFF, self.sound_data.waves[0]);
-                            self.run_state = Some(vm);
-                            self.run_enter_held = true;
-                            self.game_time_accumulator = 0.0;
-                            self.mode = AppMode::Running;
-                        }
-                        Err(e) => {
-                            self.terminal.push_output(&format!("error: {e}"));
-                            self.mode = AppMode::Terminal;
-                        }
-                    }
+            return;
+        }
+
+        let sprites = self.sprite_editor.data;
+        let map = self.map_editor.data;
+        let sound_data = self.sound_data.clone();
+        match self.start_project(&source, &sprites, &map, sound_data, save_location, true) {
+            Ok(Some(warning)) => self.terminal.push_output(&warning),
+            Ok(None) => {}
+            Err(errors) => {
+                for error in errors {
+                    self.terminal.push_output(&error);
                 }
-                Err(errors) => {
-                    for e in &errors {
-                        self.terminal.push_output(&format!("error: {e}"));
-                    }
-                    self.mode = AppMode::Terminal;
+                self.mode = AppMode::Terminal;
+            }
+        }
+    }
+
+    fn start_project(
+        &mut self,
+        source: &str,
+        sprites: &[u8; SPRITE_REGION_SIZE],
+        map: &[u8; MAP_REGION_SIZE],
+        sound_data: SoundData,
+        save_location: Option<filesystem::SaveLocation>,
+        clear_save: bool,
+    ) -> Result<Option<String>, Vec<String>> {
+        let bc = compiler::compile(source).map_err(|errors| {
+            errors
+                .iter()
+                .map(|e| format!("error: {e}"))
+                .collect::<Vec<_>>()
+        })?;
+        let mut warning = None;
+        if clear_save {
+            if let Some(location) = save_location.as_ref() {
+                if let Err(e) = filesystem::clear_save_file(location) {
+                    warning = Some(format!("warning: could not clear saved state: {e}"));
+                }
+            }
+        }
+        let mut vm = Vm::new(&bc, get_time()).map_err(|e| vec![format!("error: {e}")])?;
+        vm.set_save_location(save_location);
+        let waves = sound_data.to_wave_bytes();
+        let sfx = sound_data.to_sfx_bytes();
+        apply_project_data(&mut vm.memory, sprites, map, &waves, &sfx);
+        self.audio_engine.stop_all();
+        self.audio_engine.set_data(sound_data.clone());
+        self.audio_engine
+            .set_apu_state(15, 15, 0xFF, sound_data.waves[0]);
+        self.sprite_editor.data.copy_from_slice(sprites);
+        self.map_editor.data.copy_from_slice(map);
+        self.sound_data = sound_data;
+        self.run_state = Some(vm);
+        self.run_enter_held = true;
+        self.game_time_accumulator = 0.0;
+        self.mode = AppMode::Running;
+        Ok(warning)
+    }
+
+    fn update_launcher(&mut self) {
+        let Some(launcher) = self.launcher.as_mut() else {
+            return;
+        };
+        let Some(target) = launcher.update() else {
+            return;
+        };
+        self.launch_from_launcher(target);
+    }
+
+    fn launch_from_launcher(&mut self, target: LaunchTarget) {
+        let (source, sprites, map, waves, sfx) = split_data_sections(&target.content);
+        let mut sound_data = SoundData::default();
+        sound_data.set_wave_bytes(&waves);
+        sound_data.set_sfx_bytes(&sfx);
+
+        match self.start_project(
+            source,
+            &sprites,
+            &map,
+            sound_data,
+            Some(target.save_location),
+            false,
+        ) {
+            Ok(_) => {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::launcher::web::clear_pointer_events();
+                    crate::launcher::web::set_running(true);
+                }
+            }
+            Err(errors) => {
+                if let Some(launcher) = self.launcher.as_mut() {
+                    launcher.show_error(errors.join("\n"));
                 }
             }
         }
@@ -1625,18 +1716,45 @@ impl App {
         self.mode = AppMode::Terminal;
     }
 
+    fn finish_launcher_run(&mut self, error: Option<String>) {
+        self.audio_engine.stop_all();
+        self.run_state = None;
+        self.game_time_accumulator = 0.0;
+        self.run_enter_held = false;
+        if let Some(launcher) = self.launcher.as_mut() {
+            launcher.refresh();
+            if let Some(error) = error {
+                launcher.show_error(error);
+            }
+        }
+        self.mode = AppMode::Launcher;
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::launcher::web::set_running(false);
+            crate::launcher::web::clear_pointer_events();
+        }
+    }
+
     fn update_running(&mut self) {
         // Drain char queue so keypresses during gameplay don't leak into terminal
         while get_char_pressed().is_some() {}
 
         if is_key_pressed(KeyCode::Escape) {
-            if self.player_mode {
-                // TODO: prompt for confirmation before quitting an exported game.
-                std::process::exit(0);
+            match self.run_origin {
+                RunOrigin::Standalone => {
+                    // TODO: prompt for confirmation before quitting an exported game.
+                    std::process::exit(0);
+                }
+                RunOrigin::Launcher => {
+                    self.finish_launcher_run(None);
+                    return;
+                }
+                RunOrigin::Editor => {
+                    self.terminal.push_output("stopped");
+                    self.stop_running();
+                    return;
+                }
             }
-            self.terminal.push_output("stopped");
-            self.stop_running();
-            return;
         }
 
         let steps = game_steps_due(&mut self.game_time_accumulator, get_frame_time() as f64);
@@ -1695,16 +1813,24 @@ impl App {
                 for line in vm.trace_output.drain(..) {
                     self.terminal.push_output(&line);
                 }
-                if self.player_mode {
-                    std::process::exit(0);
+                match self.run_origin {
+                    RunOrigin::Standalone => std::process::exit(0),
+                    RunOrigin::Launcher => self.finish_launcher_run(None),
+                    RunOrigin::Editor => self.stop_running(),
                 }
-                self.stop_running();
                 false
             }
             Ok(VmResult::Continue) => true,
             Err(e) => {
-                self.terminal.push_output(&format!("runtime error: {e}"));
-                self.stop_running();
+                match self.run_origin {
+                    RunOrigin::Launcher => {
+                        self.finish_launcher_run(Some(format!("runtime error: {e}")))
+                    }
+                    RunOrigin::Editor | RunOrigin::Standalone => {
+                        self.terminal.push_output(&format!("runtime error: {e}"));
+                        self.stop_running();
+                    }
+                }
                 false
             }
         }
@@ -2147,6 +2273,12 @@ impl App {
                 AppMode::Terminal => {
                     clear_background(COLOR_BLACK);
                     self.draw_terminal(&helpers);
+                }
+                AppMode::Launcher => {
+                    clear_background(COLOR_BLACK);
+                    if let Some(launcher) = self.launcher.as_ref() {
+                        launcher.draw(&helpers);
+                    }
                 }
                 _ => {
                     clear_background(COLOR_DARK_GRAY);

@@ -3,6 +3,7 @@ name = "monokrom"
 version = "0.1.0"
 edition = "2021"
 description = "A fantasy console text editor"
+default-run = "monokrom"
 
 [dependencies]
 macroquad = "0.4"

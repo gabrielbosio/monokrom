@@ -12,6 +12,12 @@ pub struct TerminalState {
     pub last_tab_input: Option<String>,
 }
 
+impl Default for TerminalState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TerminalState {
     pub fn new() -> Self {
         Self {
