@@ -134,6 +134,16 @@ impl SpriteEditor {
             return EditorOutput::none();
         }
 
+        if is_key_pressed(KeyCode::R) {
+            self.push_undo();
+            if shift {
+                self.rotate_counterclockwise();
+            } else {
+                self.rotate_clockwise();
+            }
+            return EditorOutput::modified();
+        }
+
         if shift {
             let dir = if is_key_pressed(KeyCode::Left) {
                 Some((-1i8, 0i8))
@@ -598,6 +608,38 @@ impl SpriteEditor {
         }
     }
 
+    fn rotate_clockwise(&mut self) {
+        let size = self.sprite_size();
+        let mut pixels = vec![0u8; size as usize * size as usize];
+        for y in 0..size {
+            for x in 0..size {
+                pixels[y as usize * size as usize + x as usize] = self.get_sprite_pixel(x, y);
+            }
+        }
+        for y in 0..size {
+            for x in 0..size {
+                let color = pixels[(size - 1 - x) as usize * size as usize + y as usize];
+                self.set_sprite_pixel(x, y, color);
+            }
+        }
+    }
+
+    fn rotate_counterclockwise(&mut self) {
+        let size = self.sprite_size();
+        let mut pixels = vec![0u8; size as usize * size as usize];
+        for y in 0..size {
+            for x in 0..size {
+                pixels[y as usize * size as usize + x as usize] = self.get_sprite_pixel(x, y);
+            }
+        }
+        for y in 0..size {
+            for x in 0..size {
+                let color = pixels[x as usize * size as usize + (size - 1 - y) as usize];
+                self.set_sprite_pixel(x, y, color);
+            }
+        }
+    }
+
     fn shift_sprite(&mut self, dx: i8, dy: i8) {
         let size = self.sprite_size();
         let mut pixels = vec![0u8; size as usize * size as usize];
@@ -734,6 +776,61 @@ mod tests {
         editor.do_undo();
 
         assert_eq!(editor.get_sprite_pixel(8, 8), 2);
+    }
+
+    #[test]
+    fn rotate_turns_selected_sprite_clockwise() {
+        let mut editor = SpriteEditor::new();
+        editor.set_zoom_index(1);
+        editor.set_sprite_pixel(0, 0, 1);
+        editor.set_sprite_pixel(8, 0, 2);
+        editor.set_sprite_pixel(0, 15, 3);
+
+        editor.rotate_clockwise();
+
+        assert_eq!(editor.get_sprite_pixel(15, 0), 1);
+        assert_eq!(editor.get_sprite_pixel(15, 8), 2);
+        assert_eq!(editor.get_sprite_pixel(0, 0), 3);
+        assert_eq!(editor.get_sprite_pixel(0, 15), 0);
+    }
+
+    #[test]
+    fn rotate_turns_selected_sprite_counterclockwise() {
+        let mut editor = SpriteEditor::new();
+        editor.set_zoom_index(1);
+        editor.set_sprite_pixel(0, 0, 1);
+        editor.set_sprite_pixel(8, 0, 2);
+        editor.set_sprite_pixel(0, 15, 3);
+
+        editor.rotate_counterclockwise();
+
+        assert_eq!(editor.get_sprite_pixel(0, 15), 1);
+        assert_eq!(editor.get_sprite_pixel(0, 7), 2);
+        assert_eq!(editor.get_sprite_pixel(15, 15), 3);
+        assert_eq!(editor.get_sprite_pixel(15, 0), 0);
+    }
+
+    #[test]
+    fn four_rotations_restore_sprite() {
+        let mut editor = SpriteEditor::new();
+        editor.set_zoom_index(1);
+        editor.set_sprite_pixel(3, 5, 1);
+        editor.set_sprite_pixel(12, 1, 2);
+        editor.set_sprite_pixel(9, 14, 3);
+
+        for _ in 0..4 {
+            editor.rotate_clockwise();
+        }
+        assert_eq!(editor.get_sprite_pixel(3, 5), 1);
+        assert_eq!(editor.get_sprite_pixel(12, 1), 2);
+        assert_eq!(editor.get_sprite_pixel(9, 14), 3);
+
+        for _ in 0..4 {
+            editor.rotate_counterclockwise();
+        }
+        assert_eq!(editor.get_sprite_pixel(3, 5), 1);
+        assert_eq!(editor.get_sprite_pixel(12, 1), 2);
+        assert_eq!(editor.get_sprite_pixel(9, 14), 3);
     }
 
     #[test]

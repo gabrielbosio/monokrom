@@ -85,6 +85,7 @@ This section shows how to navigate through each screen. Depending on the screen,
 - **Ctrl+C/V** copy/paste selected sprites
 - **Ctrl+S** save
 - **F** flip horizontal, **Shift+F** flip vertical
+- **R** rotate clockwise, **Shift+R** rotate counterclockwise
 - **Shift+Arrow** shift sprite contents
 - **Delete** clear selected sprites
 - **+/=** zoom in
