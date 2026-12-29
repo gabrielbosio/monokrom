@@ -42,8 +42,10 @@ build_targets = [
 [[package.metadata.android.bin]]
 name = "monokrom_explorer"
 package_name = "rust.monokrom_explorer"
-label = "Monokrom Explorer"
+label = "Monokrom"
 fullscreen = true
+res = "android_res"
+icon = "@mipmap/ic_launcher"
 
 [package.metadata.android.bin.activity_attributes]
 "android:screenOrientation" = "unspecified"
