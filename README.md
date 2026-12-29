@@ -22,11 +22,80 @@ See [LANGUAGE.md](LANGUAGE.md) for the full language reference.
 Requires [Rust](https://rust-lang.org/) (stable).
 
 ```bash
-cargo run                          # debug
-cargo run --release                # release
+cargo build                          # debug
+cargo build --release                # release
 ```
 
+Binary is stored in `target/release`.
 Debug stores files in `./fs/`, release in `~/.monokrom/`.
+
+### Web build
+
+Requires Rust WASM target:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.129 --locked
+```
+
+Then run the following command:
+
+```bash
+./build-web.sh
+```
+
+Web builds are stored in `web/dist/editor` and `web/dist/explorer`.
+
+### Mobile build
+
+Requires:
+
+- [JDK 17](https://adoptium.net/temurin/releases/?version=17)
+- [Android SDK command-line tools](https://developer.android.com/studio#command-line-tools-only)
+
+Set these using your shell or system environment settings:
+
+```bash
+export ANDROID_HOME="/path/to/android-sdk"
+export JAVA_HOME="/path/to/jdk-17"
+export NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
+```
+
+Install the Android SDK packages:
+
+```bash
+android --sdk "$ANDROID_HOME" sdk install \
+  platform-tools \
+  platforms/android-36 \
+  build-tools/36.0.0 \
+  ndk/28.2.13676358
+```
+
+Install the Rust Android targets:
+
+```bash
+rustup target add \
+  armv7-linux-androideabi \
+  aarch64-linux-android \
+  x86_64-linux-android
+```
+
+Install `cargo-quad-apk`:
+
+```bash
+git clone https://github.com/hoklims/cargo-quad-apk
+cd cargo-quad-apk
+cargo install --path .
+cd ..
+```
+
+Build the APK from the Monokrom repository:
+
+```bash
+cargo quad-apk build --release --bin monokrom_explorer
+```
+
+The APK is written to `target/android-artifacts/release/apk/monokrom_explorer.apk`
 
 ## Usage
 
