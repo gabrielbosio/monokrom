@@ -3,6 +3,46 @@ use macroquad::prelude::*;
 use monokrom::app::App;
 use monokrom::launcher::parse_initial_directory;
 
+#[cfg(target_os = "android")]
+mod android_jni {
+    use monokrom::android::{self, ndk_sys};
+
+    #[no_mangle]
+    pub extern "C" fn Java_monokrom_ExplorerBridge_nativeLoadBegin(
+        env: *mut ndk_sys::JNIEnv,
+        _class: ndk_sys::jclass,
+        label: ndk_sys::jstring,
+    ) {
+        unsafe {
+            android::handle_load_begin(env, label);
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn Java_monokrom_ExplorerBridge_nativeLoadFile(
+        env: *mut ndk_sys::JNIEnv,
+        _class: ndk_sys::jclass,
+        name: ndk_sys::jstring,
+        content: ndk_sys::jbyteArray,
+    ) {
+        unsafe {
+            android::handle_load_file(env, name, content);
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn Java_monokrom_ExplorerBridge_nativeLoadEnd(
+        env: *mut ndk_sys::JNIEnv,
+        _class: ndk_sys::jclass,
+        status: ndk_sys::jint,
+        message: ndk_sys::jstring,
+    ) {
+        unsafe {
+            android::handle_load_end(env, status, message);
+        }
+    }
+}
+
 fn window_conf() -> Conf {
     Conf {
         window_title: "Monokrom Explorer".to_string(),

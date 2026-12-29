@@ -890,6 +890,7 @@ dependencies = [
  "lalrpop-util",
  "logos",
  "macroquad",
+ "ndk-context",
  "quad-storage",
  "rfd",
  "ropey",

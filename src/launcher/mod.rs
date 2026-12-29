@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use macroquad::prelude::*;
 
+#[cfg(target_os = "android")]
+use crate::android;
 use crate::config::{
     COLOR_BLACK, COLOR_DARK_GRAY, COLOR_LIGHT_GRAY, COLOR_WHITE, SCREEN_HEIGHT, SCREEN_WIDTH,
     TILE_HEIGHT, TILE_WIDTH,
@@ -50,11 +52,11 @@ pub struct LaunchTarget {
 
 #[derive(Clone, Debug)]
 enum EntrySource {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     File(PathBuf),
     #[cfg(target_arch = "wasm32")]
     BrowserFile(String),
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     Memory(String),
 }
 
@@ -62,7 +64,7 @@ enum EntrySource {
 struct GameEntry {
     name: String,
     key: String,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     save_id: String,
     source: EntrySource,
 }
@@ -70,26 +72,26 @@ struct GameEntry {
 impl GameEntry {
     fn load(&self) -> io::Result<String> {
         match &self.source {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             EntrySource::File(path) => std::fs::read_to_string(path),
             #[cfg(target_arch = "wasm32")]
             EntrySource::BrowserFile(name) => filesystem::read_file(name),
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
             EntrySource::Memory(content) => Ok(content.clone()),
         }
     }
 
     fn save_location(&self) -> SaveLocation {
         match &self.source {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             EntrySource::File(path) => SaveLocation::new(
                 self.name.clone(),
                 path.parent().map(PathBuf::from).unwrap_or_default(),
             ),
             #[cfg(target_arch = "wasm32")]
-            EntrySource::BrowserFile(_) | EntrySource::Memory(_) => {
-                SaveLocation::new(self.save_id.clone(), PathBuf::new())
-            }
+            EntrySource::BrowserFile(_) => SaveLocation::new(self.save_id.clone(), PathBuf::new()),
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            EntrySource::Memory(_) => SaveLocation::new(self.save_id.clone(), PathBuf::new()),
         }
     }
 }
@@ -125,14 +127,17 @@ pub struct Launcher {
     scroll: usize,
     error: Option<String>,
     pointer: Option<ActivePointer>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     directory: PathBuf,
     #[cfg(target_arch = "wasm32")]
     browser_storage: bool,
+    #[cfg(target_os = "android")]
+    pending_selection_key: Option<String>,
 }
 
 impl Launcher {
     pub fn new(initial_directory: Option<PathBuf>) -> Self {
+        #[cfg_attr(target_os = "android", allow(unused_mut))]
         let mut launcher = Self {
             label: String::new(),
             entries: Vec::new(),
@@ -140,13 +145,15 @@ impl Launcher {
             scroll: 0,
             error: None,
             pointer: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             directory: PathBuf::new(),
             #[cfg(target_arch = "wasm32")]
             browser_storage: false,
+            #[cfg(target_os = "android")]
+            pending_selection_key: None,
         };
 
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let directory = initial_directory
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -158,6 +165,11 @@ impl Launcher {
             launcher.browser_storage = true;
             launcher.label = "browser storage".to_string();
             launcher.load_browser_storage();
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = initial_directory;
+            android::load_saved_directory();
         }
 
         launcher
@@ -174,7 +186,14 @@ impl Launcher {
             .get(self.selected)
             .map(|entry| entry.key.clone());
 
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(target_os = "android")]
+        {
+            self.pending_selection_key = previous_key;
+            android::load_saved_directory();
+            return;
+        }
+
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         let result = scan_directory(&self.directory);
         #[cfg(target_arch = "wasm32")]
         let result = if self.browser_storage {
@@ -183,13 +202,14 @@ impl Launcher {
             Ok(self.entries.clone())
         };
 
+        #[cfg(not(target_os = "android"))]
         match result {
             Ok(entries) => self.set_entries(entries, previous_key),
             Err(e) => self.show_error(format!("cannot read games: {e}")),
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub fn set_directory(&mut self, directory: PathBuf) {
         self.directory = directory;
         self.label = self.directory.display().to_string();
@@ -234,6 +254,8 @@ impl Launcher {
             self.poll_web();
             web::set_browse_intercept(self.error.is_none() && self.pointer.is_none());
         }
+        #[cfg(target_os = "android")]
+        self.poll_android();
 
         self.scroll_with_wheel(mouse_wheel().1);
 
@@ -334,6 +356,47 @@ impl Launcher {
                     self.scroll = 0;
                 }
                 web::FolderUploadResult::Error(message) => self.show_error(message),
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn poll_android(&mut self) {
+        let Some(result) = android::take_directory_load() else {
+            return;
+        };
+        match result {
+            android::DirectoryLoadResult::Directory { label, files } => {
+                self.label = label;
+                let mut entries: Vec<GameEntry> = files
+                    .into_iter()
+                    .filter(|(name, _)| is_game_filename(name))
+                    .map(|(name, content)| GameEntry {
+                        key: format!("android:{name}"),
+                        save_id: name.clone(),
+                        name,
+                        source: EntrySource::Memory(content),
+                    })
+                    .collect();
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+                let previous_key = self.pending_selection_key.take();
+                let existing_error = self.error.take();
+                self.set_entries(entries, previous_key);
+                if existing_error.is_some() {
+                    self.error = existing_error;
+                }
+            }
+            android::DirectoryLoadResult::NoDirectory => {
+                self.label.clear();
+                self.entries.clear();
+                self.selected = 0;
+                self.scroll = 0;
+                self.error = None;
+                self.pending_selection_key = None;
+            }
+            android::DirectoryLoadResult::Error(message) => {
+                self.pending_selection_key = None;
+                self.show_error(message);
             }
         }
     }
@@ -534,7 +597,7 @@ impl Launcher {
         None
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn browse_directory(&mut self) {
         drain_char_queue();
         let Some(path) = rfd::FileDialog::new()
@@ -551,6 +614,12 @@ impl Launcher {
     fn browse_directory(&mut self) {
         drain_char_queue();
         web::request_directory_browse();
+    }
+
+    #[cfg(target_os = "android")]
+    fn browse_directory(&mut self) {
+        drain_char_queue();
+        android::open_directory_picker();
     }
 
     pub fn draw(&self, helpers: &DrawHelpers) {
@@ -728,7 +797,7 @@ fn is_game_filename(name: &str) -> bool {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn scan_directory(directory: &std::path::Path) -> io::Result<Vec<GameEntry>> {
     let mut entries = Vec::new();
     for item in std::fs::read_dir(directory)? {
@@ -771,14 +840,14 @@ fn scan_browser_storage() -> io::Result<Vec<GameEntry>> {
     Ok(entries)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub fn parse_initial_directory(
     _args: impl Iterator<Item = String>,
 ) -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub fn parse_initial_directory(
     mut args: impl Iterator<Item = String>,
 ) -> Result<Option<PathBuf>, String> {

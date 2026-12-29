@@ -1,12 +1,16 @@
 use std::io;
 use std::path::PathBuf;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod native;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "android")]
+pub use android::*;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub use native::*;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::*;
@@ -17,12 +21,12 @@ pub(crate) static SAVE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new((
 #[derive(Clone, Debug)]
 pub struct SaveLocation {
     pub id: String,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub directory: PathBuf,
 }
 
 impl SaveLocation {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub fn new(id: impl Into<String>, directory: impl Into<PathBuf>) -> Self {
         Self {
             id: id.into(),
@@ -30,7 +34,7 @@ impl SaveLocation {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     pub fn new(id: impl Into<String>, _directory: impl Into<PathBuf>) -> Self {
         Self { id: id.into() }
     }

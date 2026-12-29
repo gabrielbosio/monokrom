@@ -43,6 +43,7 @@ enum PendingAction {
     None,
     NewFile,
     OpenNamed(String),
+    #[cfg(not(target_os = "android"))]
     ImportSave,
 }
 
@@ -177,7 +178,7 @@ pub struct App {
     highlight_valid: bool,
 
     // VM
-    run_state: Option<Vm>,
+    run_state: Option<Box<Vm>>,
     run_origin: RunOrigin,
     /// True while the Enter used to launch the program is still held, so it
     /// isn't delivered to the game.
@@ -251,6 +252,8 @@ impl App {
         } else {
             SoundData::default()
         };
+        #[cfg(target_os = "android")]
+        crate::android::init_context();
         let audio_output = AudioOutput::new();
         let sample_rate = audio_output
             .as_ref()
@@ -283,9 +286,9 @@ impl App {
         let game_texture =
             Texture2D::from_rgba8(SCREEN_WIDTH as u16, SCREEN_HEIGHT as u16, &game_pixels);
         game_texture.set_filter(FilterMode::Nearest);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         let clipboard = arboard::Clipboard::new().ok();
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let clipboard: operations::Clipboard = None;
 
         Self {
@@ -337,7 +340,7 @@ impl App {
             highlight_styles: Vec::new(),
             highlight_valid: false,
 
-            run_state,
+            run_state: run_state.map(Box::new),
             run_origin,
             run_enter_held: false,
             game_time_accumulator: 0.0,
@@ -923,11 +926,25 @@ impl App {
         save_location: Option<filesystem::SaveLocation>,
         clear_save: bool,
     ) -> Result<Option<String>, Vec<String>> {
-        let bc = compiler::compile(source).map_err(|errors| {
-            errors
-                .iter()
-                .map(|e| format!("error: {e}"))
-                .collect::<Vec<_>>()
+        let start_time = get_time();
+        let mut vm = std::thread::scope(|scope| {
+            let handle = std::thread::Builder::new()
+                .name("monokrom-compile".to_string())
+                .stack_size(16 * 1024 * 1024)
+                .spawn_scoped(scope, || -> Result<Box<Vm>, Vec<String>> {
+                    let bc = compiler::compile(source).map_err(|errors| {
+                        errors
+                            .iter()
+                            .map(|e| format!("error: {e}"))
+                            .collect::<Vec<_>>()
+                    })?;
+                    let vm = Vm::new(&bc, start_time).map_err(|e| vec![format!("error: {e}")])?;
+                    Ok(Box::new(vm))
+                })
+                .map_err(|e| vec![format!("error: {e}")])?;
+            handle
+                .join()
+                .map_err(|_| vec!["error: compiler thread panicked".to_string()])?
         })?;
         let mut warning = None;
         if clear_save {
@@ -937,7 +954,6 @@ impl App {
                 }
             }
         }
-        let mut vm = Vm::new(&bc, get_time()).map_err(|e| vec![format!("error: {e}")])?;
         vm.set_save_location(save_location);
         let waves = sound_data.to_wave_bytes();
         let sfx = sound_data.to_sfx_bytes();
@@ -969,13 +985,13 @@ impl App {
     fn launch_from_launcher(&mut self, target: LaunchTarget) {
         let (source, sprites, map, waves, sfx) = split_data_sections(&target.content);
         let mut sound_data = SoundData::default();
-        sound_data.set_wave_bytes(&waves);
+        sound_data.set_wave_bytes(waves.as_slice());
         sound_data.set_sfx_bytes(&sfx);
 
         match self.start_project(
             source,
-            &sprites,
-            &map,
+            sprites.as_ref(),
+            map.as_ref(),
             sound_data,
             Some(target.save_location),
             false,
@@ -1015,7 +1031,14 @@ impl App {
             }
         };
         let default_name = self.default_export_name();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(target_os = "android")]
+        {
+            let _ = (bc, default_name);
+            self.terminal
+                .push_output("error: native export is not supported on android");
+            return;
+        }
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let Some(path) = rfd::FileDialog::new()
                 .set_title("Export Game")
@@ -1068,7 +1091,14 @@ impl App {
     fn export_project(&mut self) {
         let content = self.project_source();
         let filename = format!("{}.mkr", self.default_export_name());
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(target_os = "android")]
+        {
+            let _ = (content, filename);
+            self.terminal
+                .push_output("error: exporting projects is not supported on android");
+            return;
+        }
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let Some(path) = rfd::FileDialog::new()
                 .set_title("Export Project")
@@ -1094,7 +1124,7 @@ impl App {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn export_native(&mut self, out_path: &std::path::Path, payload: &[u8]) {
         let exe = match std::env::current_exe() {
             Ok(p) => p,
@@ -1250,6 +1280,7 @@ impl App {
                 self.create_new_file();
                 self.mode = AppMode::Editing;
             }
+            #[cfg(not(target_os = "android"))]
             PendingAction::ImportSave => self.finish_pending_import(),
             PendingAction::None => {}
         }
@@ -1631,11 +1662,11 @@ impl App {
     fn load_project(&mut self, content: &str, filename: Option<&str>) {
         let (source, spr, map, waves, sfx) = split_data_sections(content);
         let mut data = SoundData::default();
-        data.set_wave_bytes(&waves);
+        data.set_wave_bytes(waves.as_slice());
         data.set_sfx_bytes(&sfx);
         self.reset_assets();
-        self.sprite_editor.data = spr;
-        self.map_editor.data = map;
+        self.sprite_editor.data.copy_from_slice(spr.as_slice());
+        self.map_editor.data.copy_from_slice(map.as_slice());
         self.sound_data = data;
         self.audio_engine.set_data(self.sound_data.clone());
         self.reset_editor(
@@ -1644,6 +1675,7 @@ impl App {
         );
     }
 
+    #[cfg(not(target_os = "android"))]
     fn begin_import(&mut self, filename: String, content: String) {
         if !filesystem::is_valid_project_filename(&filename) {
             self.terminal
@@ -1658,6 +1690,7 @@ impl App {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     fn finish_pending_import(&mut self) {
         let Some((filename, content)) = self.pending_import.take() else {
             return;
@@ -1721,9 +1754,19 @@ impl App {
         self.run_state = None;
         self.game_time_accumulator = 0.0;
         self.run_enter_held = false;
+        let final_error = error;
+        #[cfg(target_os = "android")]
+        let final_error = {
+            let save_error = crate::android::take_last_save_error();
+            if final_error.is_none() {
+                save_error
+            } else {
+                final_error
+            }
+        };
         if let Some(launcher) = self.launcher.as_mut() {
             launcher.refresh();
-            if let Some(error) = error {
+            if let Some(error) = final_error {
                 launcher.show_error(error);
             }
         }
@@ -1738,6 +1781,18 @@ impl App {
     fn update_running(&mut self) {
         // Drain char queue so keypresses during gameplay don't leak into terminal
         while get_char_pressed().is_some() {}
+
+        #[cfg(target_os = "android")]
+        let (touch_buttons, touch_back) = if self.run_origin == RunOrigin::Launcher {
+            crate::gamepad::sample_touches()
+        } else {
+            (0, false)
+        };
+        #[cfg(target_os = "android")]
+        if touch_back {
+            self.finish_launcher_run(None);
+            return;
+        }
 
         if is_key_pressed(KeyCode::Escape) {
             match self.run_origin {
@@ -1763,6 +1818,10 @@ impl App {
         }
 
         let mut buttons = sample_buttons();
+        #[cfg(target_os = "android")]
+        if self.run_origin == RunOrigin::Launcher {
+            buttons |= touch_buttons;
+        }
         if self.run_enter_held {
             if is_key_down(KeyCode::Enter) || is_key_down(KeyCode::KpEnter) {
                 buttons &= !(1 << 6); // button 6: Enter
@@ -1964,7 +2023,12 @@ impl App {
                 }
             }
             TerminalCommand::Import => {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(target_os = "android")]
+                {
+                    self.terminal
+                        .push_output("error: import is not supported on android");
+                }
+                #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
                 {
                     let Some(path) = rfd::FileDialog::new()
                         .set_title("Import Project")
@@ -2304,13 +2368,20 @@ impl App {
         // Blit render target to window with integer scaling + letterboxing
         set_default_camera();
         clear_background(BLACK);
-        let sx = (screen_width() / SCREEN_WIDTH as f32).floor().max(1.0);
-        let sy = (screen_height() / SCREEN_HEIGHT as f32).floor().max(1.0);
-        let scale = sx.min(sy);
+        #[cfg(target_os = "android")]
+        let android_gamepad =
+            self.mode == AppMode::Running && self.run_origin == RunOrigin::Launcher;
+        #[cfg(target_os = "android")]
+        let (x, y, scale) = if android_gamepad {
+            let area = crate::gamepad::game_area(screen_width(), screen_height());
+            crate::gamepad::viewport_scale(area)
+        } else {
+            viewport_placement(screen_width(), screen_height())
+        };
+        #[cfg(not(target_os = "android"))]
+        let (x, y, scale) = viewport_placement(screen_width(), screen_height());
         let w = SCREEN_WIDTH as f32 * scale;
         let h = SCREEN_HEIGHT as f32 * scale;
-        let x = (screen_width() - w) / 2.0;
-        let y = (screen_height() - h) / 2.0;
         draw_texture_ex(
             &self.render_target.texture,
             x,
@@ -2322,6 +2393,10 @@ impl App {
                 ..Default::default()
             },
         );
+        #[cfg(target_os = "android")]
+        if android_gamepad {
+            crate::gamepad::draw();
+        }
     }
 
     fn update_game_texture(&mut self) {
@@ -2557,6 +2632,15 @@ impl App {
     }
 }
 
+fn viewport_placement(width: f32, height: f32) -> (f32, f32, f32) {
+    let sx = (width / SCREEN_WIDTH as f32).floor().max(1.0);
+    let sy = (height / SCREEN_HEIGHT as f32).floor().max(1.0);
+    let scale = sx.min(sy);
+    let w = SCREEN_WIDTH as f32 * scale;
+    let h = SCREEN_HEIGHT as f32 * scale;
+    ((width - w) / 2.0, (height - h) / 2.0, scale)
+}
+
 fn find_initial_text(selection: &Selection, buffer: &TextBuffer) -> String {
     match selection.get_text(buffer) {
         Some(text) if !text.contains('\n') => text,
@@ -2583,7 +2667,7 @@ fn default_export_name(current_filename: Option<&str>) -> String {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn ensure_mkr_extension(path: std::path::PathBuf) -> std::path::PathBuf {
     match path.file_name().and_then(|name| name.to_str()) {
         Some(name) if filesystem::is_mkr_filename(name) => path,
@@ -2659,9 +2743,9 @@ pub fn apply_project_data(memory: &mut [u8], sprites: &[u8], map: &[u8], waves: 
 
 pub type DataSections<'a> = (
     &'a str,
-    [u8; SPRITE_REGION_SIZE],
-    [u8; MAP_REGION_SIZE],
-    [u8; WAVE_TABLE_REGION_SIZE],
+    Box<[u8; SPRITE_REGION_SIZE]>,
+    Box<[u8; MAP_REGION_SIZE]>,
+    Box<[u8; WAVE_TABLE_REGION_SIZE]>,
     Vec<u8>,
 );
 
@@ -2684,9 +2768,9 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
         .unwrap_or(content.len());
     let source = &content[..source_end];
 
-    let mut spr = [0u8; SPRITE_REGION_SIZE];
-    let mut map = [0u8; MAP_REGION_SIZE];
-    let mut waves = [0u8; WAVE_TABLE_REGION_SIZE];
+    let mut spr = Box::new([0u8; SPRITE_REGION_SIZE]);
+    let mut map = Box::new([0u8; MAP_REGION_SIZE]);
+    let mut waves = Box::new([0u8; WAVE_TABLE_REGION_SIZE]);
     let mut sfx = Vec::new();
 
     for (index, (marker, pos)) in sections.iter().enumerate() {
@@ -2697,9 +2781,9 @@ pub fn split_data_sections(content: &str) -> DataSections<'_> {
             .unwrap_or(content.len());
         let hex = &content[start..end];
         match *marker {
-            SPR => crate::hex::parse_section_into(hex, &mut spr),
-            MAP => crate::hex::parse_section_into(hex, &mut map),
-            WAV => crate::hex::parse_section_into(hex, &mut waves),
+            SPR => crate::hex::parse_section_into(hex, spr.as_mut_slice()),
+            MAP => crate::hex::parse_section_into(hex, map.as_mut_slice()),
+            WAV => crate::hex::parse_section_into(hex, waves.as_mut_slice()),
             SFX => sfx = crate::hex::parse_section(hex),
             _ => {}
         }
@@ -2766,7 +2850,7 @@ mod tests {
         assert!(source.contains("fn main()"));
         assert_eq!(waves.len(), WAVE_TABLE_REGION_SIZE);
         let mut data = SoundData::default();
-        data.set_wave_bytes(&waves);
+        data.set_wave_bytes(waves.as_slice());
         data.set_sfx_bytes(&sfx);
         assert_eq!(
             sfx.len(),
@@ -2800,7 +2884,7 @@ mod tests {
         let (source, _, _, waves, sfx) = split_data_sections(&content);
         assert_eq!(source, "fn main()\nend");
         let mut decoded = SoundData::default();
-        decoded.set_wave_bytes(&waves);
+        decoded.set_wave_bytes(waves.as_slice());
         decoded.set_sfx_bytes(&sfx);
         assert_eq!(decoded.waves[3][0], 0xAB);
         assert_eq!(decoded.songs[2].frames[0][0], data.songs[2].frames[0][0]);

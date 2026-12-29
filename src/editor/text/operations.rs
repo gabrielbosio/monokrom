@@ -3,17 +3,17 @@ use super::cursor::Cursor;
 use super::history::History;
 use super::selection::Selection;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub type Clipboard = Option<arboard::Clipboard>;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub type Clipboard = Option<String>;
 
 /// Read the system clipboard with a short timeout, on a worker thread.
 ///
 /// arboard on X11 can block indefinitely when our process owns the clipboard, so a fresh
 /// instance is used inside a thread and the caller drops the result if it takes too long.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub fn read_system_clipboard() -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -28,16 +28,16 @@ pub fn read_system_clipboard() -> Option<String> {
 }
 
 pub fn refresh_system_clipboard(paste_cache: &mut Option<String>) {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     if let Some(text) = read_system_clipboard() {
         *paste_cache = Some(text);
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     let _ = paste_cache;
 }
 
 fn write_clipboard(text: &str, clipboard: &mut Clipboard) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     {
         if let Some(cb) = clipboard.as_mut() {
             cb.set_text(text).is_ok()
@@ -45,7 +45,7 @@ fn write_clipboard(text: &str, clipboard: &mut Clipboard) -> bool {
             false
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     {
         *clipboard = Some(text.to_string());
         true

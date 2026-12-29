@@ -14,16 +14,39 @@ lalrpop-util = "0.21"
 [build-dependencies]
 lalrpop = "0.21"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies]
 arboard = "3.2"
-cpal = "0.18"
 directories = "5.0"
 rfd = "0.18"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = "0.18"
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = "0.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cpal = { version = "0.18", features = ["wasm-bindgen"] }
 quad-storage = "0.1"
 sapp-jsutils = "0.1"
+
+[package.metadata.android]
+android_version = 36
+min_sdk_version = 26
+build_targets = [
+    "armv7-linux-androideabi",
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+]
+
+[[package.metadata.android.bin]]
+name = "monokrom_explorer"
+package_name = "rust.monokrom_explorer"
+label = "Monokrom Explorer"
+fullscreen = true
+
+[package.metadata.android.bin.activity_attributes]
+"android:screenOrientation" = "unspecified"
 
 [patch.crates-io]
 miniquad = { git = "https://github.com/gabrielbosio/miniquad.git", branch = "fix-x11-clipboard-copy" }

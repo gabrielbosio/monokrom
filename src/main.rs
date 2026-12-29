@@ -102,7 +102,13 @@ fn detect_embedded_game() -> Option<Vm> {
     let bc = compile(source).ok()?;
     let mut vm = Vm::new(&bc, 0.0).ok()?;
     vm.set_save_location(get_embedded_save_id().map(filesystem::project_save_location));
-    app::apply_project_data(&mut vm.memory, &spr, &map, &waves, &sfx);
+    app::apply_project_data(
+        &mut vm.memory,
+        spr.as_slice(),
+        map.as_slice(),
+        waves.as_slice(),
+        &sfx,
+    );
     Some(vm)
 }
 

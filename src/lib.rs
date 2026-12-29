@@ -1,9 +1,13 @@
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod app;
 pub mod audio;
 pub mod compiler;
 pub mod config;
 pub mod editor;
 pub mod filesystem;
+#[cfg(target_os = "android")]
+pub mod gamepad;
 pub mod hex;
 pub mod input;
 pub mod launcher;
