@@ -48,7 +48,7 @@ for dir in web/dist/editor web/dist/explorer; do
     cp web/quad-storage.js "$dir/"
     cp web/monokrom.js "$dir/"
 done
-cp web/explorer.js web/dist/explorer/
+cp web/explorer.js web/gamepad.png web/gamepad-labels.png web/dist/explorer/
 
 echo "Build complete. Each directory is a standalone web build ready to zip."
 echo "  editor:   web/dist/editor"
