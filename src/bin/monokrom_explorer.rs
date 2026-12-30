@@ -50,6 +50,7 @@ fn window_conf() -> Conf {
         window_height: 432,
         window_resizable: true,
         high_dpi: true,
+        icon: Some(monokrom::icon::ICON),
         ..Default::default()
     }
 }

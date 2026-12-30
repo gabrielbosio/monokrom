@@ -12,6 +12,7 @@ logos = "0.14"
 lalrpop-util = "0.21"
 
 [build-dependencies]
+image = { version = "0.24", default-features = false, features = ["png"] }
 lalrpop = "0.21"
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies]

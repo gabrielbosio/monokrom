@@ -886,6 +886,7 @@ dependencies = [
  "arboard",
  "cpal",
  "directories",
+ "image 0.24.9",
  "lalrpop",
  "lalrpop-util",
  "logos",

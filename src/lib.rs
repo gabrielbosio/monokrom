@@ -9,6 +9,7 @@ pub mod filesystem;
 #[cfg(target_os = "android")]
 pub mod gamepad;
 pub mod hex;
+pub mod icon;
 pub mod input;
 pub mod launcher;
 pub mod render;
