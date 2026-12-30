@@ -448,6 +448,12 @@ impl<'a> LowerCtx<'a> {
                 }
             }
 
+            HirExprKind::BinOp {
+                op: BinOp::Or,
+                lhs,
+                rhs,
+            } => self.lower_logical_or(lhs, rhs),
+
             HirExprKind::BinOp { op, lhs, rhs } => {
                 let l = self.lower_expr(lhs);
                 let r = self.lower_expr(rhs);
@@ -517,6 +523,44 @@ impl<'a> LowerCtx<'a> {
                 }
             }
         }
+    }
+
+    /// Lower `lhs or rhs` so `rhs` is only evaluated when `lhs` is false.
+    fn lower_logical_or(&mut self, lhs: &HirExpr, rhs: &HirExpr) -> Value {
+        let lhs_val = self.lower_expr(lhs);
+
+        let true_block = self.fresh_block();
+        let rhs_block = self.fresh_block();
+        let join_block = self.fresh_block();
+
+        let cur = self.current_block;
+        self.add_predecessor(true_block, cur);
+        self.add_predecessor(rhs_block, cur);
+        self.finish_block(Terminator::Branch {
+            cond: lhs_val,
+            then_block: true_block,
+            else_block: rhs_block,
+        });
+
+        // Left side is true: the result is true and rhs is skipped.
+        self.sealed.insert(true_block);
+        self.start_block(true_block);
+        let true_val = self.emit(LirInst::ConstBool(true));
+        let true_end = self.current_block;
+        self.add_predecessor(join_block, true_end);
+        self.finish_block(Terminator::Jump(join_block));
+
+        // Left side is false: evaluate rhs to get the result.
+        self.sealed.insert(rhs_block);
+        self.start_block(rhs_block);
+        let rhs_val = self.lower_expr(rhs);
+        let rhs_end = self.current_block;
+        self.add_predecessor(join_block, rhs_end);
+        self.finish_block(Terminator::Jump(join_block));
+
+        self.sealed.insert(join_block);
+        self.start_block(join_block);
+        self.emit(LirInst::Phi(vec![(true_end, true_val), (rhs_end, rhs_val)]))
     }
 
     /// Lower an expression that should produce a ref (address) value.
