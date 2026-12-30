@@ -2582,6 +2582,87 @@ end"#;
     }
 
     #[test]
+    fn and_short_circuits_rhs() {
+        let src = r#"calls: int
+
+fn mark(result: bool): bool
+  calls = calls + 1
+  return result
+end
+
+fn main()
+  a = false and mark(true)
+  b = true and mark(false)
+  c = true and mark(true)
+  tracei(calls)
+  if a
+    tracei(1)
+  end
+  if b
+    tracei(2)
+  end
+  if c
+    tracei(3)
+  end
+end"#;
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(vm.trace_output, vec!["2", "3"]);
+    }
+
+    #[test]
+    fn chained_and_short_circuits() {
+        let src = r#"calls: int
+
+fn mark(result: bool): bool
+  calls = calls + 1
+  return result
+end
+
+fn main()
+  r = mark(true) and mark(false) and mark(true)
+  tracei(calls)
+  if not r
+    tracei(0)
+  end
+end"#;
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(vm.trace_output, vec!["2", "0"]);
+    }
+
+    #[test]
+    fn and_short_circuits_in_conditions() {
+        let src = r#"calls: int
+
+fn mark(result: bool): bool
+  calls = calls + 1
+  return result
+end
+
+fn main()
+  i = 0
+  while i < 2 and mark(true)
+    i = i + 1
+  end
+  tracei(calls)
+  tracei(i)
+  x = 0
+  if x != 0 and 10 / x > 0
+    tracei(1)
+  else
+    tracei(2)
+  end
+end"#;
+        let bc = compile(src).unwrap();
+        let mut vm = Vm::new(&bc, 0.0).unwrap();
+        vm.run_until_flip().unwrap();
+        assert_eq!(vm.trace_output, vec!["2", "2", "2"]);
+    }
+
+    #[test]
     fn for_in_over_ref_array() {
         let src = "\
 xs: array[3] of int

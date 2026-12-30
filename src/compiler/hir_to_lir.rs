@@ -454,6 +454,12 @@ impl<'a> LowerCtx<'a> {
                 rhs,
             } => self.lower_logical_or(lhs, rhs),
 
+            HirExprKind::BinOp {
+                op: BinOp::And,
+                lhs,
+                rhs,
+            } => self.lower_logical_and(lhs, rhs),
+
             HirExprKind::BinOp { op, lhs, rhs } => {
                 let l = self.lower_expr(lhs);
                 let r = self.lower_expr(rhs);
@@ -523,6 +529,47 @@ impl<'a> LowerCtx<'a> {
                 }
             }
         }
+    }
+
+    /// Lower `lhs and rhs` so `rhs` is only evaluated when `lhs` is true.
+    fn lower_logical_and(&mut self, lhs: &HirExpr, rhs: &HirExpr) -> Value {
+        let lhs_val = self.lower_expr(lhs);
+
+        let false_block = self.fresh_block();
+        let rhs_block = self.fresh_block();
+        let join_block = self.fresh_block();
+
+        let cur = self.current_block;
+        self.add_predecessor(false_block, cur);
+        self.add_predecessor(rhs_block, cur);
+        self.finish_block(Terminator::Branch {
+            cond: lhs_val,
+            then_block: rhs_block,
+            else_block: false_block,
+        });
+
+        // Left side is false: the result is false and rhs is skipped.
+        self.sealed.insert(false_block);
+        self.start_block(false_block);
+        let false_val = self.emit(LirInst::ConstBool(false));
+        let false_end = self.current_block;
+        self.add_predecessor(join_block, false_end);
+        self.finish_block(Terminator::Jump(join_block));
+
+        // Left side is true: evaluate rhs to get the result.
+        self.sealed.insert(rhs_block);
+        self.start_block(rhs_block);
+        let rhs_val = self.lower_expr(rhs);
+        let rhs_end = self.current_block;
+        self.add_predecessor(join_block, rhs_end);
+        self.finish_block(Terminator::Jump(join_block));
+
+        self.sealed.insert(join_block);
+        self.start_block(join_block);
+        self.emit(LirInst::Phi(vec![
+            (false_end, false_val),
+            (rhs_end, rhs_val),
+        ]))
     }
 
     /// Lower `lhs or rhs` so `rhs` is only evaluated when `lhs` is false.
